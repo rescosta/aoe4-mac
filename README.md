@@ -1,10 +1,35 @@
 # Age of Empires IV on Apple Silicon Macs
 
+[![check](https://github.com/Coderunner07/aoe4-mac/actions/workflows/check.yml/badge.svg)](https://github.com/Coderunner07/aoe4-mac/actions/workflows/check.yml)
+
 Scripts and patches that run the Steam version of Age of Empires IV on an Apple Silicon Mac at about 60 FPS on lowest
 graphics. Set up in November 2026 and measured on one machine only: a MacBook Air M5 (16 GB, macOS 27). You need your
 own copy of the game. Unofficial: not affiliated with Microsoft, Relic, Valve, Bridgeplay or MetalSharp.
 
 Everything is installed under `~/wine-patch`. Read "Security notes" before running anything.
+
+## Requirements
+
+- An Apple Silicon Mac. Only a MacBook Air M5 with 16 GB and macOS 27 has been tested.
+- [Steam for Mac](https://store.steampowered.com/about/), Bridgeplay, and your own copy of Age of Empires IV on Steam.
+- `python3` (comes with Apple's Command Line Tools: `xcode-select --install`).
+
+## Install
+
+```bash
+git clone https://github.com/Coderunner07/aoe4-mac.git
+cd aoe4-mac
+```
+
+1. Install Steam for Mac and Bridgeplay, install AoE IV in Steam, and let Bridgeplay run it once.
+2. `./setup.sh`: downloads and verifies MetalSharp 5.0 (sha256 `a6298e15…5889`), makes `app-live`, installs the
+   patched FEX, creates the prefix, puts the Steam bridge files in place and installs the Steam tool. Safe to re-run.
+3. `steam-tool/map-aoe4.sh`: quits Steam, backs up `config.vdf` to `~/wine-patch/metalsharp/config-backups/`, maps only AoE IV, starts Steam.
+   (`map-aoe4.sh undo` goes back to Bridgeplay's default.)
+4. Optional: `scripts/net-fix.sh`. It turns off certificate *revocation* checks for WinINet/WinHTTP inside this prefix
+   only (see "Security notes"). Without it the game's online session may drop. `net-fix.sh undo` reverts it.
+5. Press Play in Steam. The first launch runs Steam's install scripts through Bridgeplay's WineCX tool, which is
+   expected.
 
 ## What this is
 
@@ -48,18 +73,6 @@ The ~58 FPS figure is at lowest graphics with v-sync on, on a 60 Hz panel.
 | `~/Library/Application Support/Steam/config/config.vdf` | `CompatToolMapping` entry `"1466860"` → the tool |
 | `~/Library/Application Support/Steam/steamapps/compatdata/1466860/metalsharp-run.log` | the tool's launch log |
 | game files | the normal Steam library (`steamapps/common/Age of Empires IV`): the only copy |
-
-## Rebuild from scratch
-
-1. Install Steam for Mac and Bridgeplay, install AoE IV in Steam, and let Bridgeplay run it once.
-2. `./setup.sh`: downloads and verifies MetalSharp 5.0 (sha256 `a6298e15…5889`), makes `app-live`, installs the
-   patched FEX, creates the prefix, puts the Steam bridge files in place and installs the Steam tool. Safe to re-run.
-3. `steam-tool/map-aoe4.sh`: quits Steam, backs up `config.vdf` to `~/wine-patch/metalsharp/config-backups/`, maps only AoE IV, starts Steam.
-   (`map-aoe4.sh undo` goes back to Bridgeplay's default.)
-4. Optional: `scripts/net-fix.sh`. It turns off certificate *revocation* checks for WinINet/WinHTTP inside this prefix
-   only (see "Security notes"). Without it the game's online session may drop. `net-fix.sh undo` reverts it.
-5. Press Play in Steam. The first launch runs Steam's install scripts through Bridgeplay's WineCX tool, which is
-   expected.
 
 ## How the Steam tool works (`steam-tool/run`)
 
@@ -179,9 +192,11 @@ Then optionally move `~/wine-patch/metalsharp` to the Trash. AoE IV goes back to
 
 ## Credits and licences
 
+The scripts, `msbridge` and the tests are under the [MIT licence](LICENSE). The rest keeps its own licence:
+
 - FEX patches are based on [FEX](https://github.com/FEX-Emu/FEX) (MIT), MetalSharp's fork of it, and
   [ageofempires-android](https://github.com/tarikbc/ageofempires-android) by Tarik Caramanico (MIT).
 - The Wine `ntdll` patches are changes to Wine, under LGPL 2.1 or later.
 - [MetalSharp-Wine](https://github.com/metalsharp/MetalSharp-Wine) is downloaded by `setup.sh`, not included here.
 
-Licence texts are in `LICENSES/`.
+Their licence texts are in `LICENSES/`.
