@@ -1,0 +1,67 @@
+#!/bin/bash
+# MetalSharp FEX (ARM64) compatibility tool for Bridgeplay / Steam for Mac.
+# Runs a Windows game with MetalSharp-Wine 5.0 (native ARM64 Wine) and a FEX build carrying the
+# ageofempires-android patches (traps, self-modifying code, syscall registers), instead of x86 Wine under Rosetta.
+# The game talks to this Mac Steam through MetalSharp's native Steam bridge (lsteamclient + steamclient.dylib).
+# Prefix: ~/wine-patch/metalsharp/pfx (shared with the standalone MetalSharp Steam test setup).
+# Steam calls: run <verb> <command...>; verbs: waitforexitandrun, run, getcompatpath, getnativepath.
+M="$HOME/wine-patch/metalsharp"
+APP="$M/app-live/MetalSharp-Wine.app"
+export WINEPREFIX="$M/pfx"
+WINE="$APP/Contents/MacOS/wine"
+log="${STEAM_COMPAT_DATA_PATH:-$M}/metalsharp-run.log"
+verb="$1"; shift
+
+case "$verb" in
+  getcompatpath|getnativepath)
+    # Steam asks to translate paths; Wine's z: drive maps the Mac file system.
+    for p in "$@"; do printf 'Z:%s\n' "$(printf '%s' "$p" | tr '/' '\\')"; done
+    exit 0 ;;
+esac
+
+# Install-script helpers (verb "run", e.g. legacycompat/iscriptevaluator.exe) need Bridgeplay's own Steam bridge
+# files, which are built for its x86 Wine: hand them to Bridgeplay's WineCX tool unchanged. Only the game itself
+# (waitforexitandrun) runs on MetalSharp.
+if [ "$verb" = run ]; then
+  bp="$(dirname "$0")/../bridgeplay-proton-winecx-11.17/run"
+  echo "=== $(date '+%F %T') helper handed to Bridgeplay WineCX: $*" >> "$log"
+  [ -x "$bp" ] && exec "$bp" run "$@"
+fi
+
+{
+  echo "=== $(date '+%F %T') verb=$verb"
+  echo "args: $*"
+  echo "SteamAppId=$SteamAppId STEAM_COMPAT_CLIENT_INSTALL_PATH=$STEAM_COMPAT_CLIENT_INSTALL_PATH"
+} >> "$log"
+
+# Defaults for every game run through this tool; a game's own .metalsharp/launch.local.env and Steam launch
+# options (NAME=value %command%) still win.
+export WINEDEBUG="${WINEDEBUG:--all}"
+export WINEFORGE_STEAM_BRIDGE=1
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-wbemprox=d}"     # AoE IV: skips the WMI "Free RAM Check" stall
+export MTL_HUD_ENABLED="${MTL_HUD_ENABLED:-1}"                # Metal HUD; set MTL_HUD_ENABLED=0 in extra.env to hide it
+export MULLION_CONFIG="${MULLION_CONFIG:-dxgi.forceSDR=True}" # HDR output renders black on this Mac setup
+unset DYLD_INSERT_LIBRARIES                                   # Steam's x86 overlay dylibs cannot load into arm64 Wine
+# Optional tuning/testing variables (NAME=value lines), e.g. FEX_* or MULLION_* settings under test.
+[ -f "$M/extra.env" ] && { set -a; . "$M/extra.env"; set +a; echo "extra.env: $(grep -v '^#' "$M/extra.env" | tr '\n' ' ')" >> "$log"; }
+
+[ -x "$WINE" ] || { echo "MetalSharp app missing: $APP" >> "$log"; exit 1; }
+[ -f "$WINEPREFIX/drive_c/WineForge/msbridge.exe" ] || { echo "prefix not prepared (msbridge.exe missing)" >> "$log"; exit 1; }
+
+# Windows path for the program Steam hands us (absolute Mac path -> Z:\...).
+exe="$1"; shift
+case "$exe" in /*) winexe="Z:$(printf '%s' "$exe" | tr '/' '\\')" ;; *) winexe="$exe" ;; esac
+# Keep Steam's working directory, as Proton does: install scripts pass paths relative to it.
+
+echo "launching: $winexe $*" >> "$log"
+if [ "$verb" = waitforexitandrun ] || [ "$verb" = run ]; then
+  "$WINE" 'C:\WineForge\msbridge.exe' "$winexe" "$@" >> "$log" 2>&1
+  rc=$?
+  # MetalSharp's wineserver stays up with its services (winedevice.exe) after the game exits, so "-w" would never
+  # return and Steam would show the game as running. The prefix is dedicated to this tool: shut it down.
+  [ "$verb" = waitforexitandrun ] && "$APP/Contents/MacOS/wineserver" -k
+  echo "exit $rc" >> "$log"
+  exit $rc
+fi
+echo "unknown verb $verb" >> "$log"
+exit 1

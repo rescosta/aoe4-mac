@@ -1,0 +1,13 @@
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "bridgeplay-proton-metalsharp-fex"
+    {
+      "install_path" "."
+      "display_name" "MetalSharp ARM64 + FEX (AoE IV patched)"
+      "from_oslist" "windows"
+      "to_oslist" "macos"
+    }
+  }
+}

@@ -1,0 +1,65 @@
+From 25f9592333e0e0e30dd33a83b889304af5c220a6 Mon Sep 17 00:00:00 2001
+From: local <local@localhost>
+Date: Fri, 6 Nov 2026 20:00:52 +0100
+Subject: [PATCH 1/5] local: macOS build fixes (NeedDisabledSVE without /proc,
+ quote STRIP arg)
+
+---
+ CMakeLists.txt             |  2 +-
+ Scripts/NeedDisabledSVE.py | 13 ++++++++++---
+ 2 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 71d8a73..381d7b6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -522,7 +522,7 @@ if (TUNE_CPU STREQUAL "native")
+       execute_process(COMMAND python3 "${PROJECT_SOURCE_DIR}/Scripts/aarch64_fit_native.py" "/proc/cpuinfo" "${CMAKE_CXX_COMPILER_VERSION}"
+         OUTPUT_VARIABLE AARCH64_CPU)
+ 
+-      string(STRIP ${AARCH64_CPU} AARCH64_CPU)
++      string(STRIP "${AARCH64_CPU}" AARCH64_CPU)
+ 
+       execute_process(COMMAND python3 "${PROJECT_SOURCE_DIR}/Scripts/NeedDisabledSVE.py"
+         RESULT_VARIABLE NEEDS_SVE_DISABLED)
+diff --git a/Scripts/NeedDisabledSVE.py b/Scripts/NeedDisabledSVE.py
+index 987eb56..d71da3f 100755
+--- a/Scripts/NeedDisabledSVE.py
++++ b/Scripts/NeedDisabledSVE.py
+@@ -9,7 +9,10 @@ import re
+ import sys
+ 
+ def GetCPUFeatures():
+-    File = open("/proc/cpuinfo", "r")
++    try:
++        File = open("/proc/cpuinfo", "r")
++    except OSError:
++        return []  # not Linux (e.g. macOS host): no SVE-disabled Snapdragon to work around
+     Lines = File.readlines()
+     File.close()
+ 
+@@ -17,6 +20,7 @@ def GetCPUFeatures():
+         if "Features" in Line:
+             Features = Line.split(":")[1].strip().split(" ")
+             return Features
++    return []
+ 
+ SnapdragonIDsWithDisabledSVE = {
+     # Snapdragon 8 Gen 3
+@@ -38,8 +42,11 @@ SnapdragonIDsWithDisabledSVE = {
+ 
+ def IsAffectedSnapdragon():
+     cpuinfo = []
+-
+-    with open("/proc/cpuinfo") as cpuinfo_file:
++    try:
++        cpuinfo_file = open("/proc/cpuinfo")
++    except OSError:
++        return False
++    with cpuinfo_file:
+         current_implementer = 0
+         current_part = 0
+         for line in cpuinfo_file:
+-- 
+2.54.0 (Apple Git-157)
+

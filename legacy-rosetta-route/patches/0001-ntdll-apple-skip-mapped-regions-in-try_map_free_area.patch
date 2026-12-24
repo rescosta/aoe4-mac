@@ -1,0 +1,71 @@
+--- a/dlls/ntdll/unix/virtual.c	2026-11-06 13:12:59
++++ b/dlls/ntdll/unix/virtual.c	2026-11-06 13:12:59
+@@ -1534,6 +1534,51 @@
+  * Try mmaping some expected free memory region, eventually stepping and
+  * retrying inside it, and return where it actually succeeded, or NULL.
+  */
++#ifdef __APPLE__
++/***********************************************************************
++ *           apple_next_candidate
++ *
++ * When [start, start+size) is already mapped, ask the kernel for the mapping that
++ * overlaps it and return the next candidate start address past that mapping, in the
++ * direction of the search, or NULL if the kernel can't tell us (caller then falls
++ * back to plain stepping).  Stepping one allocation unit at a time costs one
++ * mach_vm_map() call per step, all of it with virtual_mutex held, which stalls every
++ * other thread that needs the lock when a large foreign mapping (GPU heaps, Rosetta
++ * regions) lies in the search path.
++ */
++static void *apple_next_candidate( void *start, size_t size, ptrdiff_t step )
++{
++    mach_vm_address_t addr = (mach_vm_address_t)start;
++    mach_vm_size_t region_size = 0;
++    vm_region_basic_info_data_64_t info;
++    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++    mach_port_t object_name = MACH_PORT_NULL;
++    ULONG_PTR align = step > 0 ? step : -step;
++    ULONG_PTR next;
++
++    if (mach_vm_region( mach_task_self(), &addr, &region_size, VM_REGION_BASIC_INFO_64,
++                        (vm_region_info_t)&info, &count, &object_name ) != KERN_SUCCESS)
++        return NULL;
++
++    /* the region returned is the one containing start, or the first one above it */
++    if (addr >= (mach_vm_address_t)start + size) return NULL;  /* no overlap, nothing to skip */
++
++    if (step > 0)
++    {
++        next = (ULONG_PTR)(addr + region_size);
++        next = (next + align - 1) & ~(align - 1);
++        if (next <= (ULONG_PTR)start) return NULL;
++    }
++    else
++    {
++        if (addr < size) return NULL;
++        next = ((ULONG_PTR)addr - size) & ~(align - 1);
++        if (next >= (ULONG_PTR)start) return NULL;
++    }
++    return (void *)next;
++}
++#endif
++
+ static void* try_map_free_area( void *base, void *end, ptrdiff_t step,
+                                 void *start, size_t size, int unix_prot )
+ {
+@@ -1551,6 +1596,16 @@
+             (step < 0 && (char *)start - (char *)base < -step) ||
+             step == 0)
+             break;
++#ifdef __APPLE__
++        {
++            void *next = apple_next_candidate( start, size, step );
++            if (next)
++            {
++                start = next;
++                continue;
++            }
++        }
++#endif
+         start = (char *)start + step;
+     }
+ 

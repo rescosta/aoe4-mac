@@ -1,0 +1,146 @@
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+index 60816bf..bba3ddf 100644
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -1545,6 +1545,51 @@ static struct wine_rb_entry *find_view_inside_range( void **base_ptr, void **end
+  * Try mmaping some expected free memory region, eventually stepping and
+  * retrying inside it, and return where it actually succeeded, or NULL.
+  */
++#ifdef __APPLE__
++/***********************************************************************
++ *           apple_next_candidate
++ *
++ * When [start, start+size) is already mapped, ask the kernel for the mapping that
++ * overlaps it and return the next candidate start address past that mapping, in the
++ * direction of the search, or NULL if the kernel can't tell us (caller then falls
++ * back to plain stepping).  Stepping one allocation unit at a time costs one
++ * mach_vm_map() call per step, all of it with virtual_mutex held, which stalls every
++ * other thread that needs the lock when a large foreign mapping (GPU heaps, Rosetta
++ * regions) lies in the search path.
++ */
++static void *apple_next_candidate( void *start, size_t size, ptrdiff_t step )
++{
++    mach_vm_address_t addr = (mach_vm_address_t)start;
++    mach_vm_size_t region_size = 0;
++    vm_region_basic_info_data_64_t info;
++    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++    mach_port_t object_name = MACH_PORT_NULL;
++    ULONG_PTR align = step > 0 ? step : -step;
++    ULONG_PTR next;
++
++    if (mach_vm_region( mach_task_self(), &addr, &region_size, VM_REGION_BASIC_INFO_64,
++                        (vm_region_info_t)&info, &count, &object_name ) != KERN_SUCCESS)
++        return NULL;
++
++    /* the region returned is the one containing start, or the first one above it */
++    if (addr >= (mach_vm_address_t)start + size) return NULL;  /* no overlap, nothing to skip */
++
++    if (step > 0)
++    {
++        next = (ULONG_PTR)(addr + region_size);
++        next = (next + align - 1) & ~(align - 1);
++        if (next <= (ULONG_PTR)start) return NULL;
++    }
++    else
++    {
++        if (addr < size) return NULL;
++        next = ((ULONG_PTR)addr - size) & ~(align - 1);
++        if (next >= (ULONG_PTR)start) return NULL;
++    }
++    return (void *)next;
++}
++#endif
++
+ static void* try_map_free_area( void *base, void *end, ptrdiff_t step,
+                                 void *start, size_t size, int unix_prot )
+ {
+@@ -1562,6 +1607,16 @@ static void* try_map_free_area( void *base, void *end, ptrdiff_t step,
+             (step < 0 && (char *)start - (char *)base < -step) ||
+             step == 0)
+             break;
++#ifdef __APPLE__
++        {
++            void *next = apple_next_candidate( start, size, step );
++            if (next)
++            {
++                start = next;
++                continue;
++            }
++        }
++#endif
+         start = (char *)start + step;
+     }
+ 
+@@ -1575,7 +1630,8 @@ static void* try_map_free_area( void *base, void *end, ptrdiff_t step,
+  * Find a free area between views inside the specified range and map it.
+  * virtual_mutex must be held by caller.
+  */
+-static void *map_free_area( void *base, void *end, size_t size, int top_down, int unix_prot, size_t align_mask )
++static void *map_free_area_scan( void *base, void *end, size_t size, int top_down, int unix_prot,
++                                 size_t align_mask, int quiet )
+ {
+     struct wine_rb_entry *first = find_view_inside_range( &base, &end, top_down );
+     ptrdiff_t step = top_down ? -(align_mask + 1) : (align_mask + 1);
+@@ -1617,13 +1673,61 @@ static void *map_free_area( void *base, void *end, size_t size, int top_down, in
+     if (!first)
+         start = try_map_free_area( base, end, step, start, size, unix_prot );
+ 
+-    if (!start)
++    if (!start && !quiet)
+         ERR( "couldn't map free area in range %p-%p, size %p\n", base, end, (void *)size );
+ 
+     return start;
+ }
+ 
+ 
++#ifdef __APPLE__
++/* Bottom-up searches for a block of the same size in the same range (thread data is allocated
++ * above 4 GB this way for every new thread) used to walk every existing mapping from the start of
++ * the range each time, with virtual_mutex held.  Remember where the previous search ended and
++ * resume there; fall back to the full scan if nothing is found past the cursor. */
++static struct
++{
++    void  *base, *end, *next;
++    size_t size, align_mask;
++} map_free_area_cursor;
++#endif
++
++/***********************************************************************
++ *           map_free_area
++ *
++ * Find a free area between views inside the specified range and map it.
++ * virtual_mutex must be held by caller.
++ */
++static void *map_free_area( void *base, void *end, size_t size, int top_down, int unix_prot, size_t align_mask )
++{
++    void *ret;
++
++#ifdef __APPLE__
++    if (!top_down && map_free_area_cursor.next &&
++        map_free_area_cursor.base == base && map_free_area_cursor.end == end &&
++        map_free_area_cursor.size == size && map_free_area_cursor.align_mask == align_mask &&
++        map_free_area_cursor.next > base && map_free_area_cursor.next < end &&
++        (ret = map_free_area_scan( map_free_area_cursor.next, end, size, top_down, unix_prot, align_mask, 1 )))
++        goto done;
++#endif
++
++    ret = map_free_area_scan( base, end, size, top_down, unix_prot, align_mask, 0 );
++
++#ifdef __APPLE__
++done:
++    if (!top_down && ret)
++    {
++        map_free_area_cursor.base = base;
++        map_free_area_cursor.end = end;
++        map_free_area_cursor.size = size;
++        map_free_area_cursor.align_mask = align_mask;
++        map_free_area_cursor.next = (char *)ret + size;
++    }
++#endif
++    return ret;
++}
++
++
+ /***********************************************************************
+  *           find_reserved_free_area
+  *

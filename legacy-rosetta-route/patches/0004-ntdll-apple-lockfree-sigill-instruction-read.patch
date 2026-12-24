@@ -1,0 +1,49 @@
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -1826,6 +1826,28 @@
+ }
+ 
+ #ifdef __APPLE__
++/***********************************************************************
++ *           read_fault_instr
++ *
++ * Read the bytes of the instruction that just raised SIGILL without taking the global
++ * virtual_mutex. Rosetta has just fetched and decoded the instruction at rip, so the page
++ * that contains it is mapped and readable; bytes on that page are read directly. Only a
++ * read that would cross into the next page falls back to virtual_uninterrupted_read_memory.
++ * Programs that raise thousands of illegal-instruction exceptions per second from several
++ * threads otherwise serialize on virtual_mutex in this handler.
++ */
++static inline unsigned int read_fault_instr( const BYTE *rip, BYTE *buf, unsigned int size )
++{
++    ULONG_PTR avail = 0x1000 - ((ULONG_PTR)rip & 0xfff);
++
++    if (avail >= size)
++    {
++        memcpy( buf, rip, size );
++        return size;
++    }
++    return virtual_uninterrupted_read_memory( rip, buf, size );
++}
++
+ /***********************************************************************
+  *           handle_cet_nop
+  *
+@@ -1837,7 +1859,7 @@
+ {
+     BYTE instr[16];
+     unsigned int i, prefix_count = 0;
+-    unsigned int len = virtual_uninterrupted_read_memory( (BYTE *)context->Rip, instr, sizeof(instr) );
++    unsigned int len = read_fault_instr( (BYTE *)context->Rip, instr, sizeof(instr) );
+ 
+     for (i = 0; i < len; i++) switch (instr[i])
+     {
+@@ -1900,7 +1922,7 @@
+ static inline BOOL emulate_xgetbv( ucontext_t *sigcontext, CONTEXT *context )
+ {
+     BYTE instr[3];
+-    unsigned int len = virtual_uninterrupted_read_memory( (BYTE *)context->Rip, instr, sizeof(instr) );
++    unsigned int len = read_fault_instr( (BYTE *)context->Rip, instr, sizeof(instr) );
+ 
+     /* Prefixed xgetbv is illegal, so no need to check. */
+     if (len < 3 || instr[0] != 0x0f || instr[1] != 0x01 || instr[2] != 0xd0 ||
