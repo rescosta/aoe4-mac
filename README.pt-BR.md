@@ -89,6 +89,7 @@ Para instalar sem Retina: `AOE4_RETINA=n ./setup.sh` na primeira vez.
 | Sintoma | O que fazer |
 |---|---|
 | O clique do mouse cai fora do lugar | Escolha no jogo a maior resolução da lista (no MacBook Pro 14", 3024x1890) em tela cheia, ou use o modo janela |
+| Engasgos curtos, umas duas vezes por segundo, que pioram com a partida | Desligue o **treinamento dinâmico** nas opções do jogo |
 | FPS preso em 30 | Aumente o limite de FPS nas opções de vídeo do jogo |
 | Tela preta depois da página de acessibilidade | Desligue o HDR (veja o README em inglês) |
 | O jogo perde a conexão online | Veja `scripts/net-fix.sh` e **leia antes o aviso de segurança**: ele enfraquece uma checagem de certificados |
