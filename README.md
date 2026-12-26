@@ -3,28 +3,76 @@
 [![check](https://github.com/Coderunner07/aoe4-mac/actions/workflows/check.yml/badge.svg)](https://github.com/Coderunner07/aoe4-mac/actions/workflows/check.yml)
 
 Scripts and patches that run the Steam version of Age of Empires IV on an Apple Silicon Mac at about 60 FPS on lowest
-graphics. Set up in November 2026 and measured on one machine only: a MacBook Air M5 (16 GB, macOS 27). You need your
+graphics. Set up in November 2026 on a MacBook Air M5 (16 GB, macOS 27); this fork is tested on an M2 Pro. You need your
 own copy of the game. Unofficial: not affiliated with Microsoft, Relic, Valve, Bridgeplay or MetalSharp.
 
 Everything is installed under `~/wine-patch`. Read "Security notes" before running anything.
 
+**[Leia em português](README.pt-BR.md)**
+
+## About this fork
+
+Fork of [Coderunner07/aoe4-mac](https://github.com/Coderunner07/aoe4-mac), which created this setup. Changes:
+
+- **MetalSharp-Wine 17.0** instead of 5.0, with the FEX patches ported to its FEX (`fex/patches`). An existing 5.0 setup
+  is left alone; its settings and saves are copied.
+- **Retina**, and clicks that land in the right place on MacBooks with a camera housing (`display/below-notch.c`).
+- `tests/smctest.c` checks self-modifying code, exceptions and hardware breakpoints.
+- `scripts/build-local.sh` builds the FEX DLL and `msbridge.exe` from source, and `setup.sh` prefers those builds.
+- `installer/` builds a DMG with a small app that checks the Mac, installs everything and can undo it.
+- `setup.sh` downloads the two Steam client DLLs from Valve's update server and checks their SHA-256. `SteamSetup.exe`
+  does not install them.
+- No `python3` needed any more.
+- `setup.sh` gives the prefix its own Documents folder instead of a link to the Mac's `~/Documents`.
+- `map-aoe4.sh` only edits the `CompatToolMapping` block. It used to delete any entry with the game's app id elsewhere
+  in `config.vdf`.
+
+Measured on an M2 Pro (32 GB, macOS 27.2.1), skirmish against the AI:
+
+| | Bridgeplay + Rosetta | MetalSharp 5.0 + patched FEX | MetalSharp 17, stock | MetalSharp 17 + patched FEX |
+|---|---|---|---|---|
+| Trap cost, 1 / 4 threads | 21.3 / 53.4 µs | 0.61 / 3.2 µs | 2.2 / 20.5 µs | 0.77 / 2.6 µs |
+| FPS, 3024x1890, High, 70% scale | not measured | about 26 | not measured | about 36 |
+
+With Rosetta it was 14.5 FPS at 1280x800 and low graphics. The 26 and 36 FPS are short samples from the start of different
+matches. One full 18-minute match with the game's limit at 30 averaged 30.0 FPS, worst 23.4. MetalSharp 17 has only been tested on this Mac.
+
+### Retina and the camera housing
+
+`setup.sh` turns on Wine's `RetinaMode` the first time, so the game sees the display's real pixels (`AOE4_RETINA=n
+./setup.sh` to leave it off). Pick the highest resolution in the game: 3024x1890 on a 14" MacBook Pro. macOS moves a
+full-screen window below the camera housing, 33 points shorter than the display Wine reported, so clicks were offset.
+`below-notch` runs the game with the display in the mode that ends below the housing. The mode belongs to that process
+only, so macOS restores the display when it ends, even if it is killed. `AOE4_BELOW_NOTCH=0` in `extra.env` turns it off.
+
+The game has its own frame-rate limit (30, 60…) in the graphics options.
+
 ## Requirements
 
-- An Apple Silicon Mac. Only a MacBook Air M5 with 16 GB and macOS 27 has been tested.
+- An Apple Silicon Mac with macOS 27. Only a MacBook Air M5 (with MetalSharp 5.0) and an M2 Pro have been tested.
 - [Steam for Mac](https://store.steampowered.com/about/), Bridgeplay, and your own copy of Age of Empires IV on Steam.
-- `python3` (comes with Apple's Command Line Tools: `xcode-select --install`).
 
-## Install
+## Install with the DMG
+
+1. Drag **AoE4 Mac** from `AoE4-Mac.dmg` to Applications and open it. It is not notarized, so macOS blocks it the first
+   time: use **System Settings → Privacy & Security → Open Anyway**.
+2. The app shows what is missing (Steam, a configured Bridgeplay, the game opened once, 12 GB free). Click **Install**.
+   It downloads about 1.7 GB, and Steam quits and reopens at the end.
+3. Press Play in Steam. **Undo** in the app goes back to Bridgeplay's default.
+
+`./installer/build-dmg.sh` builds the DMG (needs Xcode).
+
+## Install from the Terminal
 
 ```bash
-git clone https://github.com/Coderunner07/aoe4-mac.git
+git clone https://github.com/rescosta/aoe4-mac.git
 cd aoe4-mac
 ```
 
 1. Install Steam for Mac and Bridgeplay, install AoE IV in Steam, and let Bridgeplay run it once.
-2. `./setup.sh`: downloads and verifies MetalSharp 5.0 (sha256 `a6298e15…5889`), makes `app-live`, installs the
+2. `./setup.sh`: downloads and verifies MetalSharp 17.0 (sha256 `58cf423a…e6a9`), makes `app-live`, installs the
    patched FEX, creates the prefix, puts the Steam bridge files in place and installs the Steam tool. Safe to re-run.
-3. `steam-tool/map-aoe4.sh`: quits Steam, backs up `config.vdf` to `~/wine-patch/metalsharp/config-backups/`, maps only AoE IV, starts Steam.
+3. `steam-tool/map-aoe4.sh`: quits Steam, backs up `config.vdf` to `~/wine-patch/config-backups/`, maps only AoE IV, starts Steam.
    (`map-aoe4.sh undo` goes back to Bridgeplay's default.)
 4. Optional: `scripts/net-fix.sh`. It turns off certificate *revocation* checks for WinINet/WinHTTP inside this prefix
    only (see "Security notes"). Without it the game's online session may drop. `net-fix.sh undo` reverts it.
@@ -36,7 +84,7 @@ cd aoe4-mac
 Age of Empires IV (Steam app 1466860) runs from **Steam for Mac** through **Bridgeplay**, but instead of Bridgeplay's
 x86 Wine under Rosetta it uses a separate Steam compatibility tool, `bridgeplay-proton-metalsharp-fex`, that runs:
 
-- **MetalSharp-Wine 5.0**: native ARM64 Wine 11.20 with FEX for x86 code and Mullion (DXMT fork) for Direct3D 12 on
+- **MetalSharp-Wine 17.0**: native ARM64 Wine with FEX for x86 code and Mullion (DXMT fork) for Direct3D 12 on
   Metal. Third-party, Developer ID signed and notarized: https://github.com/metalsharp/MetalSharp-Wine
 - **A patched FEX** (`fex/bin/libarm64ecfex-aoe4.dll`): MetalSharp's FEX plus the AoE IV fixes from
   https://github.com/tarikbc/ageofempires-android (commit in `fex/ageofempires-android-commit.txt`).
@@ -52,6 +100,8 @@ second and runs some code one instruction at a time from a self-rewritten buffer
 14–16 µs (Rosetta's own signal path, not fixable from Wine), so the main thread was CPU-starved. With patched FEX a trap
 costs 0.53 µs, and the self-modifying code is cached instead of recompiled. The game itself is never modified.
 
+Measured by the original author on the M5, with MetalSharp 5.0:
+
 | Measure | Bridgeplay WineCX + Rosetta (best) | MetalSharp + patched FEX |
 |---|---|---|
 | Trap cost (tests/exbench, 1 thread / 4 threads) | 14–16 µs / 26–35 µs | 0.53 µs / 1.7 µs |
@@ -65,10 +115,12 @@ The ~58 FPS figure is at lowest graphics with v-sync on, on a 60 Hz panel.
 
 | Path | What |
 |---|---|
-| `~/wine-patch/metalsharp/app/MetalSharp-Wine.app` | MetalSharp 5.0 as downloaded (untouched) |
-| `~/wine-patch/metalsharp/app-live/MetalSharp-Wine.app` | copy-on-write clone with the patched FEX in `Contents/lib/wine/aarch64-windows/libarm64ecfex.dll`, which Steam runs |
-| `~/wine-patch/metalsharp/pfx` | Wine prefix: game settings in `drive_c/users/<you>/Documents/My Games/Age of Empires IV`, `drive_c/WineForge/{msbridge.exe,NativeSteam/steamclient*.dll}`, the patched FEX also in `windows/system32` |
-| `~/wine-patch/metalsharp/extra.env` | extra variables read by the tool at each launch (`FEX_EXP_SKIP_CALLRET_RESET=1`) |
+| `~/wine-patch/ms17/app/MetalSharp-Wine.app` | MetalSharp 17.0 as downloaded (untouched) |
+| `~/wine-patch/ms17/app-live/MetalSharp-Wine.app` | copy-on-write clone with the patched FEX in `Contents/lib/wine/aarch64-windows/libarm64ecfex.dll`, which Steam runs |
+| `~/wine-patch/ms17/pfx` | Wine prefix: game settings in `drive_c/users/<you>/Documents/My Games/Age of Empires IV`, `drive_c/WineForge/{msbridge.exe,NativeSteam/steamclient*.dll}`, the patched FEX also in `windows/system32` |
+| `~/wine-patch/ms17/below-notch` | keeps the display below the camera housing while the game runs |
+| `~/wine-patch/metalsharp/use-ms5` | optional empty file: the tool uses an earlier MetalSharp 5.0 setup while it exists (own saves) |
+| `~/wine-patch/ms17/extra.env` | extra variables read by the tool at each launch (`FEX_EXP_SKIP_CALLRET_RESET=1`) |
 | `~/Library/Application Support/Steam/compatibilitytools.d/bridgeplay-proton-metalsharp-fex/` | the Steam tool (`run`, `*.vdf`) |
 | `~/Library/Application Support/Steam/config/config.vdf` | `CompatToolMapping` entry `"1466860"` → the tool |
 | `~/Library/Application Support/Steam/steamapps/compatdata/1466860/metalsharp-run.log` | the tool's launch log |
@@ -91,18 +143,25 @@ The ~58 FPS figure is at lowest graphics with v-sync on, on a 60 Hz panel.
 - After the game exits, `wineserver -k`, because MetalSharp's wineserver never exits by itself and Steam would show the
   game as still running.
 
-## The FEX patches (`fex/patches`, against MetalSharp's FEX `6f23d9e`)
+## The FEX patches (`fex/patches`, against the FEX of MetalSharp 17, `469b4376`)
 
 | Patch | Content |
 |---|---|
-| 0001 | local macOS build fixes (`Scripts/NeedDisabledSVE.py` without `/proc`, quoted CMake `STRIP` argument) |
-| 0002 | ageofempires-android patches 0004, 0006, 0007, 0010, 0012, 0013, 0014, 0015, 0016, 0017 |
-| 0003 | fast-trap/fast-raise switches evaluated lazily: the DLL's C++ static constructors do not run under MetalSharp, which had silently left 0017 off |
-| 0004 | ageofempires-android 0009 (off unless `FEX_EXP_SKIP_CALLRET_RESET=1`) and runtime 0020 (volatile code pages) |
-| 0005 | removes temporary debug log lines |
+| 0001 | ageofempires-android patches 0004, 0006, 0007, 0010, 0012, 0013, 0014, 0015, 0016, 0017 |
+| 0002 | fast-raise switch evaluated lazily: the DLL's C++ static constructors do not run under MetalSharp |
+| 0003 | ageofempires-android 0009 (off unless `FEX_EXP_SKIP_CALLRET_RESET=1`) and runtime 0020 (volatile code pages) |
+| 0004 | local macOS build fixes (`Scripts/NeedDisabledSVE.py` without `/proc`, quoted CMake `STRIP` argument) |
+
+What differs from the 5.0 version of these patches:
+- The fast-trap half of 0017 is gone: this FEX already has it from upstream ([FEX #6039](https://github.com/FEX-Emu/FEX/pull/6039)).
+  The fast raise and the fast `NtContinue` are still needed.
+- FEX now inlines tiny leaf functions. Their bytes are not covered by the content checks of 0012-0014 and 0020, so code
+  that can be rewritten is never inlined.
+- The caches of 0012-0014 and 0020 are skipped while the program has hardware breakpoints set, and blocks with inline
+  self-modifying-code checks are not shared between addresses.
 
 What the important ones do (details in the Android repo's `docs/how-it-works/`):
-- **0017:** guest exceptions without a host trap (4.8 → 0.53 µs per trap).
+- **0017:** guest exceptions without a host trap (4.8 → 0.53 µs per trap on the M5, with MetalSharp 5.0).
 - **0006:** raw x64 `syscall` keeps rdx/r10 like hardware. Without it the protection corrupts a socket handle about 55 s
   after start (`errno=10038`, "Disconnected").
 - **0007:** export thunks pass the protection's hook check.
@@ -110,12 +169,8 @@ What the important ones do (details in the Android repo's `docs/how-it-works/`):
 - **0010:** fast `NtContinue`.
 
 Build it:
-```bash
-git clone --depth 60 --branch source/fex --recurse-submodules --shallow-submodules https://github.com/metalsharp/MetalSharp-Wine.git fex
-cd fex && git checkout 6f23d9e && git am /path/to/aoe4-mac/fex/patches/*.patch
-# needs: brew install cmake ninja nasm; llvm-mingw (arm64ec target) on PATH, see fex/build-fex.sh
-```
-`fex/build-fex.sh` expects the tree in `~/wine-patch/fexport/fex` and llvm-mingw in `~/wine-patch/build/toolchain`.
+`scripts/build-local.sh` fetches the exact FEX commit and llvm-mingw, applies the patches and builds into
+`~/wine-patch/ms17/out`, which `setup.sh` prefers over the prebuilt files. Needs `brew install cmake ninja nasm`.
 Install a build with `scripts/swap-fex.sh <dll>`, which refuses while the game runs.
 
 **Gotcha:** MetalSharp ignores the registry value `HKLM\Software\Microsoft\Wow64\amd64` for picking the emulator and
@@ -124,8 +179,8 @@ always loads its built-in `libarm64ecfex.dll`. So always replace the file (in `a
 
 ## Security notes
 
-- **Prebuilt binaries.** `fex/bin/libarm64ecfex-aoe4.dll`, `steam-bridge/msbridge.exe` and `tests/exbench.exe` are
-  unsigned local builds. `SHA256SUMS` detects damage, but it does not prove what they were built from. If you would
+- **Prebuilt binaries.** `fex/bin/libarm64ecfex-aoe4.dll`, `steam-bridge/msbridge.exe`,
+  `display/bin/below-notch` and `tests/exbench.exe` are unsigned local builds. `SHA256SUMS` detects damage, but it does not prove what they were built from. If you would
   rather not trust them, build them yourself from the patches and sources here.
 - **`net-fix.sh` weakens a check.** Programs in this Wine prefix will no longer notice a revoked certificate. Encryption
   and normal certificate validation stay on, and macOS is not affected. Do not use this prefix for anything else.
@@ -144,7 +199,7 @@ always loads its built-in `libarm64ecfex.dll`. So always replace the file (in `a
 | "Disconnected" / `C00T01R-2X-01` at start, no `SteamAuth received ticket` in warnings.log | Steam's ticket service is stuck after a forced quit: restart Steam |
 | Disconnects about 1 minute in, `errno=10038` / `SSL_ERROR_SYSCALL` in warnings.log | stock FEX in use (patch 0006 missing) or `net-fix.sh` not applied |
 | Black screen after the accessibility page (HDR calibration) | `MULLION_CONFIG=dxgi.forceSDR=True` missing; also set `"hdr"` to `variantBool = false` in `configuration_system.lua` with the game closed |
-| Picture offset or zoomed | fullscreen resolution mismatch: use windowed, or let the game pick the native mode |
+| Clicks or picture offset | fullscreen resolution mismatch: pick the highest resolution in the list, or use windowed mode |
 | Steam still shows "running" after quitting | `wineserver -k` (the tool does it; check `metalsharp-run.log`) |
 | Game hangs about 2 min at start, "Hang detected", no `Playfab Login` | Mac Steam session stuck after many forced kills: restart Steam |
 | After a MetalSharp, Bridgeplay or Steam update it stops working | re-run `setup.sh`; check the tool folder still exists and the mapping is still in `config.vdf` |
@@ -155,7 +210,8 @@ Logs: `…/compatdata/1466860/metalsharp-run.log` (tool), `pfx/drive_c/users/<yo
 ## Measuring
 
 - `tests/exbench.exe [iterations] [threads]`: cost of a vectored-handler-handled illegal instruction (`exbench.c`).
-  Run it with the app-live `wine` and `WINEPREFIX=~/wine-patch/metalsharp/pfx`.
+  Run it with the app-live `wine` and `WINEPREFIX=~/wine-patch/ms17/pfx`.
+- `tests/smctest.c`: correctness of rewritten code, exceptions, reported page protection and hardware breakpoints.
 - `tests/sigbench.c`: bare SIGILL round trip under Rosetta, the floor for the old route.
 - `scripts/live-profile.sh <label>`: 20 s look at a running match (threads, memory, `sample`).
 - Game's own numbers: the `PerformanceRecorder::EndRecording` / `Max/Avg` lines in warnings.log after a match ends
@@ -179,7 +235,7 @@ route. The setup above does not use them.
 ## Optional: MetalSharp ntdll patch (`optional-metalsharp-ntdll/`)
 
 Returns from syscalls into emulated code without a self-SIGUSR2 (4.84 → 3.44 µs per trap with stock FEX). It is not
-needed with the patched FEX (traps no longer reach that path) and is **not installed**. `build-ms-ntdll.sh` builds
+needed with the patched FEX (traps no longer reach that path) and is **not installed**. It is for MetalSharp 5.0. `build-ms-ntdll.sh` builds
 `ntdll.so` from MetalSharp's Wine `fd0fa90` with MetalSharp's `scripts/config.site`.
 
 ## Uninstall
@@ -188,7 +244,7 @@ needed with the patched FEX (traps no longer reach that path) and is **not insta
 steam-tool/map-aoe4.sh undo
 rm -r "$HOME/Library/Application Support/Steam/compatibilitytools.d/bridgeplay-proton-metalsharp-fex"
 ```
-Then optionally move `~/wine-patch/metalsharp` to the Trash. AoE IV goes back to Bridgeplay's default runner.
+Then optionally move `~/wine-patch/ms17` to the Trash (it holds the game's settings and local saves). AoE IV goes back to Bridgeplay's default runner.
 
 ## Credits and licences
 

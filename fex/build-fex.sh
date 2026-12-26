@@ -1,12 +1,13 @@
 #!/bin/bash
-# Build FEX's ARM64EC DLL (libarm64ecfex.dll) for MetalSharp-Wine from ~/wine-patch/fexport/fex
-# (MetalSharp's FEX-2610 fork + local patches) with llvm-mingw. usage: build-fex.sh <outname>
+# Build FEX's ARM64EC DLL (libarm64ecfex.dll) for MetalSharp-Wine from ~/wine-patch/ms17/fexport/fex
+# (the FEX of MetalSharp 17 + fex/patches) with llvm-mingw. usage: build-fex.sh <outname>
 set -u
-F="$HOME/wine-patch/fexport"; SRC="$F/fex"; B="$F/build"; OUT="$F/out"; NAME="${1:-libarm64ecfex}"
+F="$HOME/wine-patch/ms17/fexport"; SRC="$F/fex"; B="$F/build"; OUT="$HOME/wine-patch/ms17/out"; NAME="${1:-libarm64ecfex}"
 export PATH="$(ls -d $HOME/wine-patch/build/toolchain/llvm-mingw-*/bin | head -1):/opt/homebrew/bin:$PATH"
 mkdir -p "$B" "$OUT"; cd "$B" || exit 1
 if [ ! -f build.ninja ]; then
-  cmake -G Ninja -DCMAKE_TOOLCHAIN_FILE="$SRC/Data/CMake/toolchain_mingw.cmake" -DMINGW_TRIPLE=arm64ec-w64-mingw32 \
+  # -ffile-prefix-map keeps your home folder's path out of the DLL
+  cmake -G Ninja -DCMAKE_C_FLAGS="-ffile-prefix-map=$F=." -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$F=." -DCMAKE_TOOLCHAIN_FILE="$SRC/Data/CMake/toolchain_mingw.cmake" -DMINGW_TRIPLE=arm64ec-w64-mingw32 \
         -DCMAKE_BUILD_TYPE=Release -DENABLE_LTO=False -DBUILD_TESTING=False "$SRC" > "$F/cmake.log" 2>&1 \
     || { echo "CMAKE FAILED"; tail -20 "$F/cmake.log"; exit 1; }
 fi

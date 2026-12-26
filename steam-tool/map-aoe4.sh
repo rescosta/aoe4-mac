@@ -6,21 +6,20 @@ set -u
 C="$HOME/Library/Application Support/Steam/config/config.vdf"
 # config.vdf can hold Steam login tokens: keep backups private and outside the git checkout.
 umask 077
-BK="$HOME/wine-patch/metalsharp/config-backups"; mkdir -p "$BK"
+BK="$HOME/wine-patch/config-backups"; mkdir -p "$BK"
 open "steam://exit"; for i in $(seq 1 45); do pgrep -f steam_osx >/dev/null || break; sleep 2; done
 pgrep -f steam_osx >/dev/null && { echo "Steam did not quit; close it and run again"; exit 1; }
 cp "$C" "$BK/config.vdf.$(date +%Y%m%d-%H%M%S)"
-python3 -I - "$C" "${1:-map}" <<'PY'
-import sys, re
-p, mode = sys.argv[1], sys.argv[2]
-s = open(p).read()
-entry_re = re.compile(r'\n\t\t\t\t\t"1466860"\n\t\t\t\t\t\{\n(?:\t\t\t\t\t\t[^\n]*\n)*?\t\t\t\t\t\}')
-s = entry_re.sub('', s)
-if mode != 'undo':
-    i = s.index('"CompatToolMapping"'); j = s.index('{', i) + 1
-    s = s[:j] + ('\n\t\t\t\t\t"1466860"\n\t\t\t\t\t{\n\t\t\t\t\t\t"name"\t\t"bridgeplay-proton-metalsharp-fex"\n'
-                 '\t\t\t\t\t\t"config"\t\t""\n\t\t\t\t\t\t"priority"\t\t"250"\n\t\t\t\t\t}') + s[j:]
-open(p, 'w').write(s)
-print("AoE4 mapping:", "removed (back to Bridgeplay default)" if mode == 'undo' else "bridgeplay-proton-metalsharp-fex")
-PY
+# perl comes with macOS; python3 needs Apple's Command Line Tools.
+/usr/bin/perl -0777 -i -e '
+  my $mode = shift @ARGV; $_ = <>;
+  # Only touch the CompatToolMapping block: other sections can hold an entry with the same app id.
+  /"CompatToolMapping"\s*\{(.*?)(?=\n\t\t\t\t\})/s or do { print; die "CompatToolMapping not found in config.vdf\n" };
+  my ($from, $to, $block) = ($-[1], $+[1], $1);
+  $block =~ s/\n\t{5}"1466860"\n\t{5}\{\n(?:\t{6}[^\n]*\n)*?\t{5}\}//g;
+  $block = "\n\t\t\t\t\t\"1466860\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"name\"\t\t\"bridgeplay-proton-metalsharp-fex\"\n" .
+           "\t\t\t\t\t\t\"config\"\t\t\"\"\n\t\t\t\t\t\t\"priority\"\t\t\"250\"\n\t\t\t\t\t}" . $block if $mode ne "undo";
+  substr($_, $from, $to - $from) = $block; print;
+' "${1:-map}" "$C" || { echo "config.vdf was not changed"; open -g -a Steam; exit 1; }
+echo "AoE4 mapping: ${1:-map}"
 open -g -a Steam
