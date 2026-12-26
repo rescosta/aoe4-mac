@@ -47,6 +47,10 @@ only, so macOS restores the display when it ends, even if it is killed. `AOE4_BE
 
 The game has its own frame-rate limit (30, 60…) in the graphics options.
 
+**Turn off dynamic training in the game's options.** On the M2 Pro it caused a short stall about every half second, which
+grew from 50 to 90 ms over a 35-minute match. With it off, minutes 4 to 8 went from 57–106 slow frames a minute to 3–15
+(one match each way).
+
 ## Requirements
 
 - An Apple Silicon Mac with macOS 27. Only a MacBook Air M5 (with MetalSharp 5.0) and an M2 Pro have been tested.
