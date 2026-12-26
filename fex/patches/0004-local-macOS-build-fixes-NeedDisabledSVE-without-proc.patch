@@ -1,7 +1,7 @@
-From 25f9592333e0e0e30dd33a83b889304af5c220a6 Mon Sep 17 00:00:00 2001
+From fd49319b1a3553ed3c39232c76d2fd694791fcc2 Mon Sep 17 00:00:00 2001
 From: local <local@localhost>
 Date: Fri, 6 Nov 2026 20:00:52 +0100
-Subject: [PATCH 1/5] local: macOS build fixes (NeedDisabledSVE without /proc,
+Subject: [PATCH 4/4] local: macOS build fixes (NeedDisabledSVE without /proc,
  quote STRIP arg)
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 1/5] local: macOS build fixes (NeedDisabledSVE without /proc,
  2 files changed, 11 insertions(+), 4 deletions(-)
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 71d8a73..381d7b6 100644
+index 71d8a738..381d7b61 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -522,7 +522,7 @@ if (TUNE_CPU STREQUAL "native")
@@ -23,7 +23,7 @@ index 71d8a73..381d7b6 100644
        execute_process(COMMAND python3 "${PROJECT_SOURCE_DIR}/Scripts/NeedDisabledSVE.py"
          RESULT_VARIABLE NEEDS_SVE_DISABLED)
 diff --git a/Scripts/NeedDisabledSVE.py b/Scripts/NeedDisabledSVE.py
-index 987eb56..d71da3f 100755
+index 987eb56f..d71da3f8 100755
 --- a/Scripts/NeedDisabledSVE.py
 +++ b/Scripts/NeedDisabledSVE.py
 @@ -9,7 +9,10 @@ import re
@@ -61,5 +61,5 @@ index 987eb56..d71da3f 100755
          current_part = 0
          for line in cpuinfo_file:
 -- 
-2.54.0 (Apple Git-157)
+2.53.0
 

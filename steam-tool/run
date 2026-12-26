@@ -1,11 +1,13 @@
 #!/bin/bash
 # MetalSharp FEX (ARM64) compatibility tool for Bridgeplay / Steam for Mac.
-# Runs a Windows game with MetalSharp-Wine 5.0 (native ARM64 Wine) and a FEX build carrying the
+# Runs a Windows game with MetalSharp-Wine 17.0 (native ARM64 Wine) and a FEX build carrying the
 # ageofempires-android patches (traps, self-modifying code, syscall registers), instead of x86 Wine under Rosetta.
 # The game talks to this Mac Steam through MetalSharp's native Steam bridge (lsteamclient + steamclient.dylib).
-# Prefix: ~/wine-patch/metalsharp/pfx (shared with the standalone MetalSharp Steam test setup).
+# Prefix: ~/wine-patch/ms17/pfx. An earlier MetalSharp 5.0 setup in ~/wine-patch/metalsharp still works:
+# create the file ~/wine-patch/metalsharp/use-ms5 to use it, delete the file to come back.
 # Steam calls: run <verb> <command...>; verbs: waitforexitandrun, run, getcompatpath, getnativepath.
-M="$HOME/wine-patch/metalsharp"
+M="$HOME/wine-patch/ms17"
+[ -f "$HOME/wine-patch/metalsharp/use-ms5" ] && M="$HOME/wine-patch/metalsharp"
 APP="$M/app-live/MetalSharp-Wine.app"
 export WINEPREFIX="$M/pfx"
 WINE="$APP/Contents/MacOS/wine"
@@ -31,6 +33,7 @@ fi
 {
   echo "=== $(date '+%F %T') verb=$verb"
   echo "args: $*"
+  echo "engine: $APP"
   echo "SteamAppId=$SteamAppId STEAM_COMPAT_CLIENT_INSTALL_PATH=$STEAM_COMPAT_CLIENT_INSTALL_PATH"
 } >> "$log"
 
@@ -55,7 +58,9 @@ case "$exe" in /*) winexe="Z:$(printf '%s' "$exe" | tr '/' '\\')" ;; *) winexe="
 
 echo "launching: $winexe $*" >> "$log"
 if [ "$verb" = waitforexitandrun ] || [ "$verb" = run ]; then
-  "$WINE" 'C:\WineForge\msbridge.exe' "$winexe" "$@" >> "$log" 2>&1
+  # Keep the display below the camera housing while the game runs (AOE4_BELOW_NOTCH=0 in extra.env turns it off).
+  notch=(/usr/bin/env); [ "${AOE4_BELOW_NOTCH:-1}" = 1 ] && [ -x "$M/below-notch" ] && notch=("$M/below-notch")
+  "${notch[@]}" "$WINE" 'C:\WineForge\msbridge.exe' "$winexe" "$@" >> "$log" 2>&1
   rc=$?
   # MetalSharp's wineserver stays up with its services (winedevice.exe) after the game exits, so "-w" would never
   # return and Steam would show the game as running. The prefix is dedicated to this tool: shut it down.
