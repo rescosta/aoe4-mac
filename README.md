@@ -246,6 +246,18 @@ rm -r "$HOME/Library/Application Support/Steam/compatibilitytools.d/bridgeplay-p
 ```
 Then optionally move `~/wine-patch/ms17` to the Trash (it holds the game's settings and local saves). AoE IV goes back to Bridgeplay's default runner.
 
+## Thanks
+
+Almost everything here rests on other people's work:
+
+- **Coderunner07**, who created [aoe4-mac](https://github.com/Coderunner07/aoe4-mac) and showed the game could run this way
+- **Tarik Caramanico**, author of the FEX fixes in [ageofempires-android](https://github.com/tarikbc/ageofempires-android)
+- The [MetalSharp](https://github.com/metalsharp/MetalSharp-Wine) team, for Wine on Apple Silicon
+- **dttdrv** and the [Mullion](https://github.com/dttdrv/mullion) contributors, for Direct3D 12 on Metal
+- **Ryan Houdek** and the [FEX](https://github.com/FEX-Emu/FEX) team, for the x86 translator
+- [Bridgeplay](https://github.com/raymondchins/Bridgeplay) and [NotProton](https://github.com/NotProtonNot/NotProton), which connect Steam for Mac to Windows games
+- The [Wine](https://www.winehq.org) project, the base of it all
+
 ## Credits and licences
 
 The scripts, `msbridge` and the tests are under the [MIT licence](LICENSE). The rest keeps its own licence:

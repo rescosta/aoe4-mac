@@ -103,3 +103,17 @@ Para instalar sem Retina: `AOE4_RETINA=n ./setup.sh` na primeira vez.
 - O Wine não isola o jogo: programas de Windows nesse ambiente podem ler e gravar os seus arquivos.
 - Não publique o `config.vdf` nem as cópias dele: podem conter o acesso à sua conta da Steam.
 - Este projeto não remove nem contorna a proteção do jogo, e não vai fazer isso.
+
+## Agradecimentos
+
+Quase tudo aqui se apoia no trabalho de outras pessoas:
+
+- **Coderunner07**, que criou o [aoe4-mac](https://github.com/Coderunner07/aoe4-mac) e mostrou que dava para rodar o jogo assim
+- **Tarik Caramanico**, autor das correções do FEX no [ageofempires-android](https://github.com/tarikbc/ageofempires-android)
+- A equipe do [MetalSharp](https://github.com/metalsharp/MetalSharp-Wine), pelo Wine para Apple Silicon
+- **dttdrv** e os colaboradores do [Mullion](https://github.com/dttdrv/mullion), que traduz DirectX 12 para Metal
+- **Ryan Houdek** e a equipe do [FEX](https://github.com/FEX-Emu/FEX), pelo tradutor de código Intel
+- [Bridgeplay](https://github.com/raymondchins/Bridgeplay) e [NotProton](https://github.com/NotProtonNot/NotProton), que ligam a Steam do Mac aos jogos de Windows
+- O projeto [Wine](https://www.winehq.org), base de tudo isso
+
+As licenças estão em [LICENSE](LICENSE) e na pasta [LICENSES](LICENSES).
