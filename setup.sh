@@ -42,6 +42,7 @@ step "2/7 app-live: zero-space clone with the patched FEX"
 [ -d "$M/app-live/MetalSharp-Wine.app" ] || { mkdir -p "$M/app-live"; cp -c -R "$M/app/MetalSharp-Wine.app" "$M/app-live/"; }
 if pgrep -f 'RelicCardinal.exe|msbridge.exe' >/dev/null; then echo "AoE4 is running - quit it and re-run"; exit 1; fi
 cp "$FEXDLL" "$M/app-live/MetalSharp-Wine.app/Contents/lib/wine/aarch64-windows/libarm64ecfex.dll"
+"$K/scripts/fix-audio.sh" || echo "warning: the audio driver was not fixed; keep the game's voice chat off"
 WINE="$M/app-live/MetalSharp-Wine.app/Contents/MacOS/wine"; export WINEPREFIX="$M/pfx" WINEDEBUG=-all
 
 step "3/7 Wine prefix"

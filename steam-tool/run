@@ -51,6 +51,23 @@ unset DYLD_INSERT_LIBRARIES                                   # Steam's x86 over
 [ -x "$WINE" ] || { echo "MetalSharp app missing: $APP" >> "$log"; exit 1; }
 [ -f "$WINEPREFIX/drive_c/WineForge/msbridge.exe" ] || { echo "prefix not prepared (msbridge.exe missing)" >> "$log"; exit 1; }
 
+# The game's voice chat (PartyWin.dll) crashed the game in an online match: turn it off once for each player. Turned on
+# again in the game's options, it stays on. AOE4_KEEP_VOICE_CHAT=1 in extra.env skips this.
+voice_chat_off() {
+  local user mark f
+  for user in "$WINEPREFIX"/drive_c/users/*/Documents/"My Games/Age of Empires IV"/Users/*/; do
+    mark="$M/voice-chat-off.$(basename "$user")"
+    [ -f "$user/configuration_user.lua" ] && [ ! -f "$mark" ] || continue
+    grep -q '"usevoicechat"' "$user/configuration_user.lua" || continue
+    cp -p "$user/configuration_user.lua" "$mark.backup.lua" || continue
+    for f in "$user/configuration_user.lua" "$user/cloud/configuration_user.lua"; do
+      [ -f "$f" ] && perl -0pi -e 's/("usevoicechat",\s*variantBool = )true/$1false/' "$f"
+    done
+    touch "$mark"; echo "voice chat turned off for $(basename "$user")" >> "$log"
+  done
+}
+[ "$verb" = waitforexitandrun ] && [ "${SteamAppId:-}" = 1466860 ] && [ "${AOE4_KEEP_VOICE_CHAT:-0}" != 1 ] && voice_chat_off
+
 # Windows path for the program Steam hands us (absolute Mac path -> Z:\...).
 exe="$1"; shift
 case "$exe" in /*) winexe="Z:$(printf '%s' "$exe" | tr '/' '\\')" ;; *) winexe="$exe" ;; esac
