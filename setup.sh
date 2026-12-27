@@ -17,7 +17,8 @@ URL="https://github.com/metalsharp/MetalSharp-Wine/releases/download/v17.0/Metal
 SHA="58cf423adc02731d9ab285d2b47c30d16eb6826c834c2f0e4ba512dba08fe6a9"
 # Use binaries you built yourself (scripts/build-local.sh) when they exist, else the prebuilt ones.
 OUT="$M/out"
-FEXDLL="$K/fex/bin/libarm64ecfex-aoe4.dll"; [ -f "$OUT/libarm64ecfex-aoe4.dll" ] && FEXDLL="$OUT/libarm64ecfex-aoe4.dll"
+PATCHES="$(cat "$K"/fex/patches/*.patch | shasum -a 256 | cut -c1-64)"   # a FEX built from other patches is not used
+FEXDLL="$K/fex/bin/libarm64ecfex-aoe4.dll"; [ "$(cat "$OUT/fex-patches.sha256" 2>/dev/null)" = "$PATCHES" ] && FEXDLL="$OUT/libarm64ecfex-aoe4.dll"
 MSBRIDGE="$K/steam-bridge/msbridge.exe"; [ -f "$OUT/msbridge.exe" ] && MSBRIDGE="$OUT/msbridge.exe"
 NOTCH="$K/display/bin/below-notch"; [ -f "$OUT/below-notch" ] && NOTCH="$OUT/below-notch"
 echo "FEX:      $FEXDLL"; echo "msbridge: $MSBRIDGE"
