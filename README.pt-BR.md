@@ -88,7 +88,7 @@ Para instalar sem Retina: `AOE4_RETINA=n ./setup.sh` na primeira vez.
 ## Problemas conhecidos
 
 **O jogo pode fechar sozinho numa partida online com o chat de voz ligado. Deixe o chat de voz do jogo desligado** e use
-outro programa, como o Discord. Só silenciar o microfone não basta.
+outro programa, como o Discord. Só silenciar o microfone pode não bastar (não testado).
 
 - **Visto uma vez:** aos 24 minutos de uma partida online, dentro do chat de voz do jogo (`PartyWin.dll`).
 - **Causa provável:** um defeito do Wine. Quando uma pausa enche o buffer do microfone, o jogo é mandado ler depois do fim.
