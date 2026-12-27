@@ -108,6 +108,19 @@ processador (PF, AF e DF) são mantidos quando uma tarefa é pausada. O código 
 - Com o FEX deste projeto e 4 tarefas: de 2,4 para 1,6 µs por exceção. Com 1 tarefa não muda (0,54 e 0,53 µs).
 - Com a mudança menor do FEX proposta ao MetalSharp, uma pausa de uns 4 s depois do início da missão apareceu em 3 de 3
   partidas com o Wine original e em nenhuma das 2 com esta correção. Ela não aumenta o FPS.
+- Com tudo o que está na v0.3.0, pela Steam e pelo Bridgeplay, no M2 Pro (3024x1890, Alta, escala 70%, limite em 60): 3,5
+  minutos da primeira missão da campanha tiveram média de 43 FPS e pior momento de 35,5, sem pausa longa.
+
+## Correções do FEX na v0.3.0
+
+Os patches 0006 e 0007 corrigem defeitos deste fork, não do MetalSharp. O AoE IV nunca mostrou esses defeitos. Eles
+apareceram quando abrimos outro jogo, o It Takes Two, que fechava em 6 segundos, e numa revisão do código.
+
+- DLLs abertas só como dados não são mais lidas como se estivessem carregadas.
+- Código que reescreve a si mesmo, traduções reaproveitadas e registradores lidos por outra tarefa agora dão o resultado certo.
+- `tests/map_data.c` e `tests/review_checks.c` reproduzem a maior parte deles.
+
+O It Takes Two agora abre, mas ainda não jogamos com este FEX, e só o AoE IV usa esta ferramenta.
 
 ## Propostas ao MetalSharp
 
