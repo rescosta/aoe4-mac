@@ -199,7 +199,8 @@ always loads its built-in `libarm64ecfex.dll`. So always replace the file (in `a
 
 - **Prebuilt binaries.** `fex/bin/libarm64ecfex-aoe4.dll`, `wine/bin/ntdll.so`, `steam-bridge/msbridge.exe`,
   `display/bin/below-notch` and `tests/exbench.exe` are unsigned local builds. `SHA256SUMS` detects damage, but it does not prove what they were built from. If you would
-  rather not trust them, build them yourself from the patches and sources here.
+  rather not trust them, `scripts/build-local.sh` builds FEX, `msbridge.exe` and `below-notch` here. `ntdll.so` has no build script in this
+  project: apply `wine/*.patch` to MetalSharp's `source/wine` branch and build Wine from it.
 - **`net-fix.sh` weakens a check.** Programs in this Wine prefix will no longer notice a revoked certificate. Encryption
   and normal certificate validation stay on, and macOS is not affected. Do not use this prefix for anything else.
 - **Wine is not a sandbox.** Windows programs in the prefix can read and write your files as you.
