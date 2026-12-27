@@ -54,7 +54,7 @@ grew from 50 to 90 ms over a 35-minute match. With it off, minutes 4 to 8 went f
 ## Known issues
 
 **The game can close during an online match with its voice chat on. Keep the game's voice chat off** and use another
-program, such as Discord. Muting the microphone may not be enough (not tested).
+program, such as Discord. Muting the microphone is not enough.
 
 - **Seen once:** 24 minutes into an online match, inside the game's voice chat (`PartyWin.dll`).
 - **Likely cause:** a Wine bug. After a pause fills the microphone buffer, the game is told to read past its end.
