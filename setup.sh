@@ -87,7 +87,7 @@ fi
 
 step "5/7 FEX tuning"
 [ -f "$M/extra.env" ] || printf '# read by the Steam tool at every launch\nFEX_EXP_SKIP_CALLRET_RESET=1\nFEX_EXP_FASTRAISE=0\n' > "$M/extra.env"
-grep -q FEX_EXP_FASTRAISE "$M/extra.env" || echo 'FEX_EXP_FASTRAISE=0' >> "$M/extra.env"   # faster exceptions on 17.0
+grep -q FEX_EXP_FASTRAISE "$M/extra.env" || printf '\nFEX_EXP_FASTRAISE=0\n' >> "$M/extra.env"   # faster exceptions on 17.0
 cat "$M/extra.env"
 
 cp "$NOTCH" "$M/below-notch"; chmod +x "$M/below-notch"; xattr -d com.apple.quarantine "$M/below-notch" 2>/dev/null || true
