@@ -43,6 +43,7 @@ Steam do Mac → Bridgeplay → MetalSharp-Wine → jogo
 | [Bridgeplay](https://github.com/raymondchins/Bridgeplay) | Faz a Steam do Mac aceitar jogos de Windows |
 | [MetalSharp-Wine](https://github.com/metalsharp/MetalSharp-Wine) | Responde ao jogo como se fosse o Windows |
 | FEX corrigido | Traduz o código Intel para o chip da Apple |
+| Wine corrigido | Volta mais rápido ao código traduzido depois de uma exceção |
 | Mullion (no MetalSharp) | Traduz DirectX 12 para Metal |
 | `below-notch` | Mantém a tela abaixo do recorte da câmera enquanto o jogo roda |
 
@@ -97,6 +98,29 @@ outro programa, como o Discord. Só silenciar o microfone não basta.
 - **Correção, ainda não confirmada numa partida longa:** o `setup.sh` corrige a nossa cópia do driver de áudio do MetalSharp
   (`scripts/fix-audio.sh`; `--undo` volta ao original). A mudança no código está em `audio/capture-overrun.patch`, sob a
   LGPL 2.1 do Wine. Ela passou num teste das funções do driver com som sintético.
+
+## Correção do Wine
+
+O `setup.sh` troca o `ntdll.so` da nossa cópia do MetalSharp por uma versão corrigida (`scripts/fix-wine.sh`; `--undo`
+volta ao original). A volta ao código emulado não precisa mais de um sinal do macOS, que é lento, e três indicadores do
+processador (PF, AF e DF) são mantidos quando uma tarefa é pausada. O código está em `wine/*.patch`.
+
+- Com o FEX deste projeto e 4 tarefas: de 2,4 para 1,6 µs por exceção. Com 1 tarefa não muda (0,54 e 0,53 µs).
+- Com a mudança menor do FEX proposta ao MetalSharp, uma pausa de uns 4 s depois do início da missão apareceu em 3 de 3
+  partidas com o Wine original e em nenhuma das 2 com esta correção. Ela não aumenta o FPS.
+
+## Propostas ao MetalSharp
+
+O Age of Empires IV é a base de teste: gera milhares de exceções por segundo e reescreve o próprio código o tempo todo.
+Carregamos a primeira missão da campanha mais de 20 vezes para descobrir de quais correções ele precisa, e jogamos cinco
+sessões com elas.
+
+- Wine: [#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371)
+- FEX: [#373](https://github.com/metalsharp/MetalSharp-Wine/pull/373),
+  [#374](https://github.com/metalsharp/MetalSharp-Wine/pull/374) e o plano na
+  [#372](https://github.com/metalsharp/MetalSharp-Wine/issues/372)
+
+Este projeto mantém as próprias cópias até uma versão do MetalSharp trazer essas correções.
 
 ## Problemas comuns
 

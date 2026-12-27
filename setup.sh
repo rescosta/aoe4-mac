@@ -43,6 +43,7 @@ step "2/7 app-live: zero-space clone with the patched FEX"
 if pgrep -f 'RelicCardinal.exe|msbridge.exe' >/dev/null; then echo "AoE4 is running - quit it and re-run"; exit 1; fi
 cp "$FEXDLL" "$M/app-live/MetalSharp-Wine.app/Contents/lib/wine/aarch64-windows/libarm64ecfex.dll"
 "$K/scripts/fix-audio.sh" || echo "warning: the audio driver was not fixed; keep the game's voice chat off"
+"$K/scripts/fix-wine.sh" || echo "warning: Wine's ntdll.so was not fixed; the game still runs"
 WINE="$M/app-live/MetalSharp-Wine.app/Contents/MacOS/wine"; export WINEPREFIX="$M/pfx" WINEDEBUG=-all
 
 step "3/7 Wine prefix"
@@ -84,7 +85,8 @@ fi
 "$M/app-live/MetalSharp-Wine.app/Contents/MacOS/wineserver" -k 2>/dev/null || true
 
 step "5/7 FEX tuning"
-[ -f "$M/extra.env" ] || printf '# read by the Steam tool at every launch\nFEX_EXP_SKIP_CALLRET_RESET=1\n' > "$M/extra.env"
+[ -f "$M/extra.env" ] || printf '# read by the Steam tool at every launch\nFEX_EXP_SKIP_CALLRET_RESET=1\nFEX_EXP_FASTRAISE=0\n' > "$M/extra.env"
+grep -q FEX_EXP_FASTRAISE "$M/extra.env" || echo 'FEX_EXP_FASTRAISE=0' >> "$M/extra.env"   # faster exceptions on 17.0
 cat "$M/extra.env"
 
 cp "$NOTCH" "$M/below-notch"; chmod +x "$M/below-notch"; xattr -d com.apple.quarantine "$M/below-notch" 2>/dev/null || true
