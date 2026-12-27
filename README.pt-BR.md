@@ -84,12 +84,27 @@ limite de FPS próprio (30, 60…): 30 constantes podem parecer mais lisos do qu
 
 Para instalar sem Retina: `AOE4_RETINA=n ./setup.sh` na primeira vez.
 
+## Problemas conhecidos
+
+**O jogo pode fechar sozinho numa partida online com o chat de voz ligado. Deixe o chat de voz do jogo desligado** e use
+outro programa, como o Discord. Só silenciar o microfone não basta.
+
+- **Visto uma vez:** aos 24 minutos de uma partida online, dentro do chat de voz do jogo (`PartyWin.dll`).
+- **Causa provável:** um defeito do Wine. Quando uma pausa enche o buffer do microfone, o jogo é mandado ler depois do fim.
+- **Chat de voz desligado:** o lançador desliga uma vez para cada jogador. Em instalação nova, isso vale a partir da segunda
+  abertura, porque o jogo só cria o arquivo de opções na primeira: **desligue você mesmo antes da primeira partida online.**
+  Se você ligar de novo, ele continua ligado. `AOE4_KEEP_VOICE_CHAT=1` no `extra.env` evita o desligamento.
+- **Correção, ainda não confirmada numa partida longa:** o `setup.sh` corrige a nossa cópia do driver de áudio do MetalSharp
+  (`scripts/fix-audio.sh`; `--undo` volta ao original). A mudança no código está em `audio/capture-overrun.patch`, sob a
+  LGPL 2.1 do Wine. Ela passou num teste das funções do driver com som sintético.
+
 ## Problemas comuns
 
 | Sintoma | O que fazer |
 |---|---|
 | O clique do mouse cai fora do lugar | Escolha no jogo a maior resolução da lista (no MacBook Pro 14", 3024x1890) em tela cheia, ou use o modo janela |
 | Engasgos curtos, umas duas vezes por segundo, que pioram com a partida | Desligue o **treinamento dinâmico** nas opções do jogo |
+| O jogo fecha sozinho numa partida online | Deixe o **chat de voz do jogo desligado** e use outro programa, como o Discord (veja **Problemas conhecidos**) |
 | FPS preso em 30 | Aumente o limite de FPS nas opções de vídeo do jogo |
 | Tela preta depois da página de acessibilidade | Desligue o HDR (veja o README em inglês) |
 | O jogo perde a conexão online | Veja `scripts/net-fix.sh` e **leia antes o aviso de segurança**: ele enfraquece uma checagem de certificados |
@@ -100,7 +115,7 @@ Para instalar sem Retina: `AOE4_RETINA=n ./setup.sh` na primeira vez.
 
 ## Avisos
 
-- O modo **online não foi testado** no M2 Pro. Usar é por sua conta e risco.
+- No modo **online**, só uma partida foi testada no M2 Pro: 24 minutos a 30 FPS, até a queda do chat de voz. Usar é por sua conta e risco.
 - O Wine não isola o jogo: programas de Windows nesse ambiente podem ler e gravar os seus arquivos.
 - Não publique o `config.vdf` nem as cópias dele: podem conter o acesso à sua conta da Steam.
 - Este projeto não remove nem contorna a proteção do jogo, e não vai fazer isso.

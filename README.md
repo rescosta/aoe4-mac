@@ -51,6 +51,20 @@ The game has its own frame-rate limit (30, 60…) in the graphics options.
 grew from 50 to 90 ms over a 35-minute match. With it off, minutes 4 to 8 went from 57–106 slow frames a minute to 3–15
 (one match each way).
 
+## Known issues
+
+**The game can close during an online match with its voice chat on. Keep the game's voice chat off** and use another
+program, such as Discord. Muting the microphone is not enough.
+
+- **Seen once:** 24 minutes into an online match, inside the game's voice chat (`PartyWin.dll`).
+- **Likely cause:** a Wine bug. After a pause fills the microphone buffer, the game is told to read past its end.
+- **Voice chat off:** the launcher turns it off once for each player. On a new install this happens from the second start,
+  because the game creates its options file the first time it runs: **turn it off yourself before your first online match.**
+  If you turn it on again, it stays on. `AOE4_KEEP_VOICE_CHAT=1` in `extra.env` skips this.
+- **Fix, not yet confirmed in a long match:** `setup.sh` corrects our copy of MetalSharp's audio driver
+  (`scripts/fix-audio.sh`; `--undo` restores the original). The source change is `audio/capture-overrun.patch`, under
+  Wine's LGPL 2.1. It passed a test of the driver's functions with synthetic sound.
+
 ## Requirements
 
 - An Apple Silicon Mac with macOS 27. Only a MacBook Air M5 (with MetalSharp 5.0) and an M2 Pro have been tested.
