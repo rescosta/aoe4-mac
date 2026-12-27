@@ -169,6 +169,14 @@ The ~58 FPS figure is at lowest graphics with v-sync on, on a 60 Hz panel.
 | 0002 | fast-raise switch evaluated lazily: the DLL's C++ static constructors do not run under MetalSharp |
 | 0003 | ageofempires-android 0009 (off unless `FEX_EXP_SKIP_CALLRET_RESET=1`) and runtime 0020 (volatile code pages) |
 | 0004 | local macOS build fixes (`Scripts/NeedDisabledSVE.py` without `/proc`, quoted CMake `STRIP` argument) |
+| 0005 | ordinary code in the same memory as rewritten code is compiled whole again (it was very slow) |
+| 0006 | DLLs opened as plain data are no longer read as if they were loaded |
+| 0007 | fixes from a code review: code that rewrites itself, reused translations, registers read by other threads, freed memory |
+
+Patches 0006 and 0007 fix defects of this fork, not of MetalSharp. AoE IV never showed them. We found them by starting
+another game, It Takes Two, which closed after 6 seconds, and by reviewing the code. `tests/map_data.c` and
+`tests/review_checks.c` reproduce most of them. It Takes Two now starts, but we have not played it with this FEX, and only
+AoE IV is mapped to this tool.
 
 What differs from the 5.0 version of these patches:
 - The fast-trap half of 0017 is gone: this FEX already has it from upstream ([FEX #6039](https://github.com/FEX-Emu/FEX/pull/6039)).
@@ -262,6 +270,8 @@ when a thread is suspended. `wine/bin/ntdll.so` is MetalSharp 17.0's Wine (branc
 - With this repository's FEX, 4 threads: 2.4 to 1.6 µs per exception. One thread does not change (0.54 and 0.53 µs).
 - With the smaller FEX change proposed to MetalSharp, a pause of about 4 s after the mission starts appeared in 3 of 3
   matches with the original Wine and in none of 2 with this fix. It does not raise the FPS.
+- With everything in v0.3.0, started from Steam through Bridgeplay on the M2 Pro (3024x1890, High, 70% scale, limit 60):
+  3.5 minutes of the first campaign mission averaged 43 FPS, worst 35.5, with no long pause.
 
 ## Proposed to MetalSharp
 
