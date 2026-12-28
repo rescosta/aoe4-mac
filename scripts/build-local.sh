@@ -21,13 +21,17 @@ if [ ! -d "$F/fex/.git" ]; then
   git init -q "$F/fex"
   git -C "$F/fex" remote add origin https://github.com/metalsharp/MetalSharp-Wine.git
 fi
-if ! git -C "$F/fex" log -1 --format=%s 2>/dev/null | grep -q 'macOS build fixes'; then
+PATCHES="$(cat "$K"/fex/patches/*.patch | shasum -a 256 | cut -c1-64)"
+if [ "$(cat "$F/fex/.git/aoe4-patches" 2>/dev/null)" != "$PATCHES" ]; then
   git -C "$F/fex" fetch -q --depth 1 origin "$FEX_COMMIT"
   git -C "$F/fex" checkout -q "$FEX_COMMIT"
   git -C "$F/fex" submodule update --init --recursive --depth 1 --jobs 8 -q
   git -C "$F/fex" -c user.name=local -c user.email=local@localhost am "$K"/fex/patches/*.patch
+  echo "$PATCHES" > "$F/fex/.git/aoe4-patches"
 fi
+rm -f "$OUT/fex-patches.sha256"
 "$K/fex/build-fex.sh" libarm64ecfex-aoe4
+echo "$PATCHES" > "$OUT/fex-patches.sha256"   # setup.sh uses this build only while the patches are the same
 "$T/$LLVM/bin/aarch64-w64-mingw32-gcc" -O2 -municode -o "$OUT/msbridge.exe" "$K/steam-bridge/msbridge.c" -ladvapi32 -luser32
 xcrun clang -O2 -arch arm64 -mmacosx-version-min=15.0 -framework ApplicationServices -o "$OUT/below-notch" "$K/display/below-notch.c"
 ls -la "$OUT"

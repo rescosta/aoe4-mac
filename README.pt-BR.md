@@ -43,6 +43,7 @@ Steam do Mac → Bridgeplay → MetalSharp-Wine → jogo
 | [Bridgeplay](https://github.com/raymondchins/Bridgeplay) | Faz a Steam do Mac aceitar jogos de Windows |
 | [MetalSharp-Wine](https://github.com/metalsharp/MetalSharp-Wine) | Responde ao jogo como se fosse o Windows |
 | FEX corrigido | Traduz o código Intel para o chip da Apple |
+| Wine corrigido | Volta mais rápido ao código traduzido depois de uma exceção |
 | Mullion (no MetalSharp) | Traduz DirectX 12 para Metal |
 | `below-notch` | Mantém a tela abaixo do recorte da câmera enquanto o jogo roda |
 
@@ -98,6 +99,42 @@ outro programa, como o Discord. Só silenciar o microfone não basta.
   (`scripts/fix-audio.sh`; `--undo` volta ao original). A mudança no código está em `audio/capture-overrun.patch`, sob a
   LGPL 2.1 do Wine. Ela passou num teste das funções do driver com som sintético.
 
+## Correção do Wine
+
+O `setup.sh` troca o `ntdll.so` da nossa cópia do MetalSharp por uma versão corrigida (`scripts/fix-wine.sh`; `--undo`
+volta ao original). A volta ao código emulado não precisa mais de um sinal do macOS, que é lento, e três indicadores do
+processador (PF, AF e DF) são mantidos quando uma tarefa é pausada. O código está em `wine/*.patch`.
+
+- Com o FEX deste projeto e 4 tarefas: de 2,4 para 1,6 µs por exceção. Com 1 tarefa não muda (0,54 e 0,53 µs).
+- Com a mudança menor do FEX proposta ao MetalSharp, uma pausa de uns 4 s depois do início da missão apareceu em 3 de 3
+  partidas com o Wine original e em nenhuma das 2 com esta correção. Ela não aumenta o FPS.
+- Com tudo o que está na v0.3.0, pela Steam e pelo Bridgeplay, no M2 Pro (3024x1890, Alta, escala 70%, limite em 60): 3,5
+  minutos da primeira missão da campanha tiveram média de 43 FPS e pior momento de 35,5, sem pausa longa.
+
+## Correções do FEX na v0.3.0
+
+Os patches 0006 e 0007 corrigem defeitos deste fork, não do MetalSharp. O AoE IV nunca mostrou esses defeitos. Eles
+apareceram quando abrimos outro jogo, o It Takes Two, que fechava em 6 segundos, e numa revisão do código.
+
+- DLLs abertas só como dados não são mais lidas como se estivessem carregadas.
+- Código que reescreve a si mesmo, traduções reaproveitadas e registradores lidos por outra tarefa agora dão o resultado certo.
+- `tests/map_data.c` e `tests/review_checks.c` reproduzem a maior parte deles.
+
+O It Takes Two agora abre, mas ainda não jogamos com este FEX, e só o AoE IV usa esta ferramenta.
+
+## Propostas ao MetalSharp
+
+O Age of Empires IV é a base de teste: gera milhares de exceções por segundo e reescreve o próprio código o tempo todo.
+Carregamos a primeira missão da campanha mais de 20 vezes para descobrir de quais correções ele precisa, e jogamos cinco
+sessões com elas.
+
+- Wine: [#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371)
+- FEX: [#373](https://github.com/metalsharp/MetalSharp-Wine/pull/373),
+  [#374](https://github.com/metalsharp/MetalSharp-Wine/pull/374) e o plano na
+  [#372](https://github.com/metalsharp/MetalSharp-Wine/issues/372)
+
+Este projeto mantém as próprias cópias até uma versão do MetalSharp trazer essas correções.
+
 ## Problemas comuns
 
 | Sintoma | O que fazer |
@@ -115,7 +152,7 @@ outro programa, como o Discord. Só silenciar o microfone não basta.
 
 ## Avisos
 
-- No modo **online**, só uma partida foi testada no M2 Pro: 24 minutos a 30 FPS, até a queda do chat de voz. Usar é por sua conta e risco.
+- No modo **online**, só duas partidas foram testadas no M2 Pro: uma caiu aos 24 minutos, no chat de voz; a outra, com a v0.3.0 e a voz desligada, foi até o fim (uns 40 minutos, média de 33,6 FPS, cerca de 28 perto do fim). Usar é por sua conta e risco.
 - O Wine não isola o jogo: programas de Windows nesse ambiente podem ler e gravar os seus arquivos.
 - Não publique o `config.vdf` nem as cópias dele: podem conter o acesso à sua conta da Steam.
 - Este projeto não remove nem contorna a proteção do jogo, e não vai fazer isso.
