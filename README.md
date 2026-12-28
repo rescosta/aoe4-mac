@@ -271,7 +271,8 @@ when a thread is suspended. `wine/bin/ntdll.so` is MetalSharp 17.0's Wine (branc
 - With the smaller FEX change proposed to MetalSharp, a pause of about 4 s after the mission starts appeared in 3 of 3
   matches with the original Wine and in none of 2 with this fix. It does not raise the FPS.
 - With everything in v0.3.0, started from Steam through Bridgeplay on the M2 Pro (3024x1890, High, 70% scale, limit 60):
-  3.5 minutes of the first campaign mission averaged 43 FPS, worst 35.5, with no long pause.
+  3.5 minutes of the first campaign mission averaged 43 FPS, worst 35.5, with no long pause. One online match of about
+  40 minutes, with voice chat off, ran to the end: 33.6 FPS on average, about 39 at the start and 28 near the end.
 
 ## Proposed to MetalSharp
 

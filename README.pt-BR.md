@@ -152,7 +152,7 @@ Este projeto mantém as próprias cópias até uma versão do MetalSharp trazer 
 
 ## Avisos
 
-- No modo **online**, só uma partida foi testada no M2 Pro: 24 minutos a 30 FPS, até a queda do chat de voz. Usar é por sua conta e risco.
+- No modo **online**, só duas partidas foram testadas no M2 Pro: uma caiu aos 24 minutos, no chat de voz; a outra, com a v0.3.0 e a voz desligada, foi até o fim (uns 40 minutos, média de 33,6 FPS, cerca de 28 perto do fim). Usar é por sua conta e risco.
 - O Wine não isola o jogo: programas de Windows nesse ambiente podem ler e gravar os seus arquivos.
 - Não publique o `config.vdf` nem as cópias dele: podem conter o acesso à sua conta da Steam.
 - Este projeto não remove nem contorna a proteção do jogo, e não vai fazer isso.
