@@ -138,7 +138,7 @@ The ~58 FPS figure is at lowest graphics with v-sync on, on a 60 Hz panel.
 | `~/wine-patch/ms17/pfx` | Wine prefix: game settings in `drive_c/users/<you>/Documents/My Games/Age of Empires IV`, `drive_c/WineForge/{msbridge.exe,NativeSteam/steamclient*.dll}`, the patched FEX also in `windows/system32` |
 | `~/wine-patch/ms17/below-notch` | keeps the display below the camera housing while the game runs |
 | `~/wine-patch/metalsharp/use-ms5` | optional empty file: the tool uses an earlier MetalSharp 5.0 setup while it exists (own saves) |
-| `~/wine-patch/ms17/extra.env` | extra variables read by the tool at each launch (`FEX_EXP_SKIP_CALLRET_RESET=1`) |
+| `~/wine-patch/ms17/extra.env` | extra variables read by the tool at each launch (`FEX_EXP_SKIP_CALLRET_RESET=1`, `FEX_EXP_FASTRAISE=0`) |
 | `~/Library/Application Support/Steam/compatibilitytools.d/bridgeplay-proton-metalsharp-fex/` | the Steam tool (`run`, `*.vdf`) |
 | `~/Library/Application Support/Steam/config/config.vdf` | `CompatToolMapping` entry `"1466860"` → the tool |
 | `~/Library/Application Support/Steam/steamapps/compatdata/1466860/metalsharp-run.log` | the tool's launch log |
@@ -169,6 +169,14 @@ The ~58 FPS figure is at lowest graphics with v-sync on, on a 60 Hz panel.
 | 0002 | fast-raise switch evaluated lazily: the DLL's C++ static constructors do not run under MetalSharp |
 | 0003 | ageofempires-android 0009 (off unless `FEX_EXP_SKIP_CALLRET_RESET=1`) and runtime 0020 (volatile code pages) |
 | 0004 | local macOS build fixes (`Scripts/NeedDisabledSVE.py` without `/proc`, quoted CMake `STRIP` argument) |
+| 0005 | ordinary code in the same memory as rewritten code is compiled whole again (it was very slow) |
+| 0006 | DLLs opened as plain data are no longer read as if they were loaded |
+| 0007 | fixes from a code review: code that rewrites itself, reused translations, registers read by other threads, freed memory |
+
+Patches 0006 and 0007 fix defects of this fork, not of MetalSharp. AoE IV never showed them. We found them by starting
+another game, It Takes Two, which closed after 6 seconds, and by reviewing the code. `tests/map_data.c` and
+`tests/review_checks.c` reproduce most of them. It Takes Two now starts, but we have not played it with this FEX, and only
+AoE IV is mapped to this tool.
 
 What differs from the 5.0 version of these patches:
 - The fast-trap half of 0017 is gone: this FEX already has it from upstream ([FEX #6039](https://github.com/FEX-Emu/FEX/pull/6039)).
@@ -197,13 +205,14 @@ always loads its built-in `libarm64ecfex.dll`. So always replace the file (in `a
 
 ## Security notes
 
-- **Prebuilt binaries.** `fex/bin/libarm64ecfex-aoe4.dll`, `steam-bridge/msbridge.exe`,
+- **Prebuilt binaries.** `fex/bin/libarm64ecfex-aoe4.dll`, `wine/bin/ntdll.so`, `steam-bridge/msbridge.exe`,
   `display/bin/below-notch` and `tests/exbench.exe` are unsigned local builds. `SHA256SUMS` detects damage, but it does not prove what they were built from. If you would
-  rather not trust them, build them yourself from the patches and sources here.
+  rather not trust them, `scripts/build-local.sh` builds FEX, `msbridge.exe` and `below-notch` here. `ntdll.so` has no build script in this
+  project: apply `wine/*.patch` to MetalSharp's `source/wine` branch and build Wine from it.
 - **`net-fix.sh` weakens a check.** Programs in this Wine prefix will no longer notice a revoked certificate. Encryption
   and normal certificate validation stay on, and macOS is not affected. Do not use this prefix for anything else.
 - **Wine is not a sandbox.** Windows programs in the prefix can read and write your files as you.
-- **`app-live` is modified.** Replacing its FEX DLL means that copy no longer matches MetalSharp's signed release. The
+- **`app-live` is modified.** Its FEX DLL, `ntdll.so` and audio driver are replaced, so that copy no longer matches MetalSharp's signed release. The
   untouched, verified copy stays in `app`.
 - **`extra.env` is run as shell code** at each launch. Only put your own settings in it.
 - **Never share `config.vdf` or its backups.** They can contain Steam login tokens.
@@ -230,6 +239,7 @@ Logs: `…/compatdata/1466860/metalsharp-run.log` (tool), `pfx/drive_c/users/<yo
 - `tests/exbench.exe [iterations] [threads]`: cost of a vectored-handler-handled illegal instruction (`exbench.c`).
   Run it with the app-live `wine` and `WINEPREFIX=~/wine-patch/ms17/pfx`.
 - `tests/smctest.c`: correctness of rewritten code, exceptions, reported page protection and hardware breakpoints.
+- `tests/smc_rewrite.c`: correctness and cost of code that keeps being rewritten.
 - `tests/sigbench.c`: bare SIGILL round trip under Rosetta, the floor for the old route.
 - `scripts/live-profile.sh <label>`: 20 s look at a running match (threads, memory, `sample`).
 - Game's own numbers: the `PerformanceRecorder::EndRecording` / `Max/Avg` lines in warnings.log after a match ends
@@ -250,11 +260,31 @@ route. The setup above does not use them.
 - `0001` + `0002`: thread-creation memory-lock stall (match load about 207 s to about 120 s).
 - `0004`: lock-free SIGILL instruction read (handler lock contention 13 % → 1 % of the main thread).
 
-## Optional: MetalSharp ntdll patch (`optional-metalsharp-ntdll/`)
+## Wine fix (`wine/`)
 
-Returns from syscalls into emulated code without a self-SIGUSR2 (4.84 → 3.44 µs per trap with stock FEX). It is not
-needed with the patched FEX (traps no longer reach that path) and is **not installed**. It is for MetalSharp 5.0. `build-ms-ntdll.sh` builds
-`ntdll.so` from MetalSharp's Wine `fd0fa90` with MetalSharp's `scripts/config.site`.
+`setup.sh` puts our build of Wine's `ntdll.so` in `app-live` (`scripts/fix-wine.sh`; `--undo` restores the original).
+Returning to emulated code no longer needs a signal, which is slow on macOS, and the x86 flags PF, AF and DF are kept
+when a thread is suspended. `wine/bin/ntdll.so` is MetalSharp 17.0's Wine (branch `source/wine`, commit `dd674e6`) plus
+`wine/*.patch`.
+
+- With this repository's FEX, 4 threads: 2.4 to 1.6 µs per exception. One thread does not change (0.54 and 0.53 µs).
+- With the smaller FEX change proposed to MetalSharp, a pause of about 4 s after the mission starts appeared in 3 of 3
+  matches with the original Wine and in none of 2 with this fix. It does not raise the FPS.
+- With everything in v0.3.0, started from Steam through Bridgeplay on the M2 Pro (3024x1890, High, 70% scale, limit 60):
+  3.5 minutes of the first campaign mission averaged 43 FPS, worst 35.5, with no long pause. One online match of about
+  40 minutes, with voice chat off, ran to the end: 33.6 FPS on average, about 39 at the start and 28 near the end.
+
+## Proposed to MetalSharp
+
+Age of Empires IV is the test case: it raises thousands of exceptions per second and keeps rewriting its own code. We
+loaded its first campaign mission more than 20 times to find which fixes it needs, and played five sessions with them.
+
+- Wine: [#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371)
+- FEX: [#373](https://github.com/metalsharp/MetalSharp-Wine/pull/373),
+  [#374](https://github.com/metalsharp/MetalSharp-Wine/pull/374) and the plan in
+  [#372](https://github.com/metalsharp/MetalSharp-Wine/issues/372)
+
+This repository keeps its own copies until a MetalSharp release has them.
 
 ## Uninstall
 
