@@ -4,4 +4,5 @@ FOLDER="ItTakesTwo"
 EXE="ItTakesTwo.exe"
 STATUS=opens
 TESTED="M2 Pro, macOS 27.2.1: starts; not played yet"
+TESTED_PT="M2 Pro, macOS 27.2.1: abre; ainda não jogado"
 SAVES="AppData/Local/ItTakesTwo"   # shared with Bridgeplay's prefix, the one Steam Cloud keeps in step

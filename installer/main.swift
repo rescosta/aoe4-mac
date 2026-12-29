@@ -54,7 +54,7 @@ func recipes() -> [Game] {
         }
         let id = file.deletingPathExtension().lastPathComponent
         let here = libraries.contains { fm.fileExists(atPath: $0 + "/steamapps/common/" + value("FOLDER")) }
-        return Game(id: id, name: value("NAME"), played: value("STATUS") == "played", tested: value("TESTED"),
+        return Game(id: id, name: value("NAME"), played: value("STATUS") == "played", tested: t(value("TESTED_PT"), value("TESTED")),
                     state: !here ? .missing : on.contains(id) ? .on : .off)
     }.sorted { $0.name < $1.name }
 }

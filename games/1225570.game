@@ -4,6 +4,7 @@ FOLDER="UnravelTwo"
 EXE="UnravelTwo.exe"
 STATUS=opens
 TESTED="M2 Pro, macOS 27.2.1: starts, sign-in to the EA app works, picture fine, 60 fps in the game; short test only"
+TESTED_PT="M2 Pro, macOS 27.2.1: abre, login na EA ok, imagem boa, 60 FPS no jogo; teste curto"
 STEPS="EADesktopSetup:EADesktop.exe"   # Steam's mark for the EA app and the program that must exist
 
 # Runs once, when the prefix is made or refreshed: what Steam's install script does, in our prefix.
