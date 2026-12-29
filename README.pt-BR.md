@@ -2,7 +2,8 @@
 
 Scripts e correções para jogar a **sua cópia da Steam** do Age of Empires IV no Mac, de graça e sem o Rosetta.
 
-Este é um fork de [Coderunner07/aoe4-mac](https://github.com/Coderunner07/aoe4-mac), que criou o método. As correções
+Este é um fork de [Coderunner07/aoe4-mac](https://github.com/Coderunner07/aoe4-mac), que criou o método e tem as próprias
+medidas, num MacBook Air M5. As correções
 do FEX vêm de [ageofempires-android](https://github.com/tarikbc/ageofempires-android), de Tarik Caramanico. Aqui elas
 foram adaptadas ao MetalSharp 17, com tela Retina e o clique do mouse corrigido nos MacBooks com recorte da câmera.
 Projeto não oficial, sem ligação com Microsoft, Relic, Valve, Bridgeplay ou MetalSharp.
@@ -19,12 +20,25 @@ O jogo **não é modificado** e a proteção continua funcionando: só muda o tr
 
 ## Resultados
 
+**Já dá para jogar.** Num M2 Pro (32 GB, macOS 27.2.1), 3024x1890, qualidade Alta:
+
+| | Escala 70% | Escala 60% |
+|---|---|---|
+| Primeira missão da campanha, FPS médio / pior | 41 a 43 / 34 a 35 | 53 a 61 / 42 a 44 (duas partidas, de 1,5 e 3 minutos) |
+| Online, 67 minutos, com chat de voz | 35,6 / 26,4 | não medido |
+
+Só a partida de 1,5 minuto usou a própria v0.3.1. As outras usaram versões da véspera ou do mesmo dia, com a mesma correção
+de imagem. Neste Mac o limite é a placa de
+vídeo, então a escala de resolução é a primeira opção a mexer. Só testamos o MetalSharp 17 neste Mac: relatos de outros são
+bem-vindos.
+
+Como chegamos aqui, contra a IA:
+
 | Medida | Bridgeplay + Rosetta | Este método |
 |---|---|---|
 | M2 Pro: custo de uma exceção, 1 thread | 21,3 µs | **0,77 µs** |
 | M2 Pro: custo de uma exceção, 4 threads | 53,4 µs | **2,6 µs** |
 | M2 Pro: FPS contra a IA | 14,5 em 1280x800, gráfico baixo | **cerca de 36 em 3024x1890 (Retina)**, qualidade Alta, escala 70% |
-| M5 (autor original, com o MetalSharp 5.0) | 12–14 FPS | **cerca de 58 FPS**, gráfico no mínimo |
 
 Com os mesmos gráficos em Retina, o MetalSharp 5.0 fazia cerca de 26 FPS no M2 Pro. O MetalSharp 17 sem as correções
 gasta 2,2 µs (1 thread) e 20,5 µs (4 threads) por exceção.
@@ -80,7 +94,8 @@ Para gerar o DMG: `./installer/build-dmg.sh` (precisa do Xcode).
 O instalador liga o Retina: o jogo enxerga os pixels reais da tela. No MacBook Pro de 14", escolha **3024x1890**. A tela
 pisca ao abrir o jogo, porque muda para um modo que termina abaixo da câmera, e volta ao normal quando ele fecha.
 
-Se faltar FPS, mexa em uma coisa por vez: qualidade da imagem, depois escala de resolução, depois resolução. O jogo tem um
+Se faltar FPS, mexa em uma coisa por vez: primeiro a escala de resolução (60% deu o maior ganho aqui), depois a qualidade da
+imagem, depois a resolução. O jogo tem um
 limite de FPS próprio (30, 60…): 30 constantes podem parecer mais lisos do que um número maior variando.
 
 Para instalar sem Retina: `AOE4_RETINA=n ./setup.sh` na primeira vez.

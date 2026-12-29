@@ -1,10 +1,7 @@
 # Age of Empires IV on Apple Silicon Macs
 
-[![check](https://github.com/Coderunner07/aoe4-mac/actions/workflows/check.yml/badge.svg)](https://github.com/Coderunner07/aoe4-mac/actions/workflows/check.yml)
-
-Scripts and patches that run the Steam version of Age of Empires IV on an Apple Silicon Mac at about 60 FPS on lowest
-graphics. Set up in November 2026 on a MacBook Air M5 (16 GB, macOS 27); this fork is tested on an M2 Pro. You need your
-own copy of the game. Unofficial: not affiliated with Microsoft, Relic, Valve, Bridgeplay or MetalSharp.
+Scripts and patches that run the Steam version of Age of Empires IV on an Apple Silicon Mac. This fork is
+measured on an M2 Pro (see the results below). You need your own copy of the game. Unofficial: not affiliated with Microsoft, Relic, Valve, Bridgeplay or MetalSharp.
 
 Everything is installed under `~/wine-patch`. Read "Security notes" before running anything.
 
@@ -12,7 +9,7 @@ Everything is installed under `~/wine-patch`. Read "Security notes" before runni
 
 ## About this fork
 
-Fork of [Coderunner07/aoe4-mac](https://github.com/Coderunner07/aoe4-mac), which created this setup. Changes:
+Fork of [Coderunner07/aoe4-mac](https://github.com/Coderunner07/aoe4-mac), which created this setup and has its own measurements, on a MacBook Air M5. Changes:
 
 - **MetalSharp-Wine 17.0** instead of 5.0, with the FEX patches ported to its FEX (`fex/patches`). An existing 5.0 setup
   is left alone; its settings and saves are copied.
@@ -29,7 +26,19 @@ Fork of [Coderunner07/aoe4-mac](https://github.com/Coderunner07/aoe4-mac), which
 - `map-aoe4.sh` only edits the `CompatToolMapping` block. It used to delete any entry with the game's app id elsewhere
   in `config.vdf`.
 
-Measured on an M2 Pro (32 GB, macOS 27.2.1), skirmish against the AI:
+**Playable today.** On an M2 Pro (32 GB, macOS 27.2.1), 3024x1890, High:
+
+| | 70% scale | 60% scale |
+|---|---|---|
+| First campaign mission, average / worst FPS | 41 to 43 / 34 to 35 | 53 to 61 / 42 to 44 (two matches, 1.5 and 3 minutes) |
+| Online, 67 minutes, voice chat on | 35.6 / 26.4 | not measured |
+
+Only the match of 1.5 minutes used v0.3.1 itself. The others used builds from the day before or the same day, with the same
+graphics fix. The graphics chip is the limit on this Mac,
+so the resolution scale is the option to change first. We have tested MetalSharp 17 only on this Mac: reports from others are
+welcome.
+
+How it got here, skirmish against the AI:
 
 | | Bridgeplay + Rosetta | MetalSharp 5.0 + patched FEX | MetalSharp 17, stock | MetalSharp 17 + patched FEX |
 |---|---|---|---|---|
@@ -37,7 +46,7 @@ Measured on an M2 Pro (32 GB, macOS 27.2.1), skirmish against the AI:
 | FPS, 3024x1890, High, 70% scale | not measured | about 26 | not measured | about 36 |
 
 With Rosetta it was 14.5 FPS at 1280x800 and low graphics. The 26 and 36 FPS are short samples from the start of different
-matches. One full 18-minute match with the game's limit at 30 averaged 30.0 FPS, worst 23.4. MetalSharp 17 has only been tested on this Mac.
+matches. One full 18-minute match with the game's limit at 30 averaged 30.0 FPS, worst 23.4.
 
 ### Retina and the camera housing
 
@@ -117,21 +126,10 @@ Only AoE IV is mapped to this tool. Every other game keeps its Bridgeplay runner
 
 ### Why
 
-AoE IV's anti-tamper layer (Relic's "Aegis") raises about 15,000–45,000 deliberate illegal-instruction exceptions per
-second and runs some code one instruction at a time from a self-rewritten buffer. Under Rosetta each trap costs about
-14–16 µs (Rosetta's own signal path, not fixable from Wine), so the main thread was CPU-starved. With patched FEX a trap
-costs 0.53 µs, and the self-modifying code is cached instead of recompiled. The game itself is never modified.
-
-Measured by the original author on the M5, with MetalSharp 5.0:
-
-| Measure | Bridgeplay WineCX + Rosetta (best) | MetalSharp + patched FEX |
-|---|---|---|
-| Trap cost (tests/exbench, 1 thread / 4 threads) | 14–16 µs / 26–35 µs | 0.53 µs / 1.7 µs |
-| In-game FPS | 12–14 avg at 960x600, lowest | ~58 avg at 1710x1074 (HUD 59–66); 47.9 avg / 39.7 worst over 49 min at higher graphics |
-| Launch to main menu | ~58 s at best | ~35–50 s |
-| Match load | 78–120 s | ~45 s |
-
-The ~58 FPS figure is at lowest graphics with v-sync on, on a 60 Hz panel.
+AoE IV's anti-tamper layer (Relic's "Aegis") raises thousands of deliberate illegal-instruction exceptions per
+second (15,000 to 45,000, according to the original author) and runs some code one instruction at a time from a self-rewritten buffer. Under Rosetta each trap costs about
+21 µs on the M2 Pro (Rosetta's own signal path, not fixable from Wine), so the main thread was CPU-starved. With patched FEX
+a trap costs 0.77 µs, and the self-modifying code is cached instead of recompiled. The game itself is never modified.
 
 ## Layout on disk
 
@@ -191,7 +189,7 @@ What differs from the 5.0 version of these patches:
   self-modifying-code checks are not shared between addresses.
 
 What the important ones do (details in the Android repo's `docs/how-it-works/`):
-- **0017:** guest exceptions without a host trap (4.8 → 0.53 µs per trap on the M5, with MetalSharp 5.0).
+- **0017:** guest exceptions without a host trap.
 - **0006:** raw x64 `syscall` keeps rdx/r10 like hardware. Without it the protection corrupts a socket handle about 55 s
   after start (`errno=10038`, "Disconnected").
 - **0007:** export thunks pass the protection's hook check.
