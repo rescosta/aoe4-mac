@@ -25,9 +25,9 @@ esac
 # files, which are built for its x86 Wine: hand them to Bridgeplay's WineCX tool unchanged. Only the game itself
 # (waitforexitandrun) runs on MetalSharp.
 if [ "$verb" = run ]; then
-  bp="$(dirname "$0")/../bridgeplay-proton-winecx-11.17/run"
+  bp=; for f in "$(dirname "$0")"/../bridgeplay-proton-winecx-*/run; do [ -x "$f" ] && bp="$f"; done   # the newest one
   echo "=== $(date '+%F %T') helper handed to Bridgeplay WineCX: $*" >> "$log"
-  [ -x "$bp" ] && exec "$bp" run "$@"
+  [ -n "$bp" ] && exec "$bp" run "$@"
 fi
 
 {
