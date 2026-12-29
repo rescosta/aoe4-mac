@@ -78,6 +78,13 @@ case "$exe" in steam2ea://*)
   synced() { LC_ALL=C grep -a 'Post game cloud sync completed' "$ealog" 2>/dev/null | tail -1 | sed -E 's/^[^[]*\[([0-9T:-]+).*/\1/'; }
   after_exit() { local end; end="$(date -u +%FT%T)"
     for _ in $(seq 30); do [[ "$(synced)" < "$end" ]] && pgrep -f 'EADesktop[.]exe' >/dev/null || break; sleep 1; done; sleep 1; echo "launcher ended $end, EA cloud $(synced)" >> "$log"; }
+  # The EA app gives the game 15 s to answer. When both start together the game can be late: the EA app then quits and the
+  # game waits minutes for it. So start the EA app first, hidden, and go on when it is signed in (or needs the user).
+  signed_in() { LC_ALL=C grep -a 'state changed: .* -> authenticated' "$ealog" 2>/dev/null | tail -1 | sed -E 's/^[^[]*\[([0-9T:-]+).*/\1/'; }
+  start_ea() { local begin n=0; begin="$(date -u +%FT%T)"
+    "$WINE" "${exe%\\*}\\EADesktop.exe" -silent >> "$log" 2>&1 &
+    while [[ "$(signed_in)" < "$begin" ]] && [ $n -lt 40 ]; do sleep 1; n=$((n+1)); done; sleep 2; echo "EA app ready after $n s" >> "$log"; }
+  [ "$verb" = waitforexitandrun ] && start_ea
   # If the EA app restarts during the game, its launcher never notices the game's end and Steam shows it as running for
   # ever. End the session a minute after the game is gone.
   watch_game() { local seen= gone=0

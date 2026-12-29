@@ -19,6 +19,7 @@ prepare() {
     "$WINE" reg add "$k" /v DisplayName /d "UNRAVEL™ two" /f "/reg:$v"
     "$WINE" reg query "$k" /v locale "/reg:$v" >/dev/null 2>&1 || "$WINE" reg add "$k" /v locale /d en_US /f "/reg:$v"
   done >/dev/null
-  # The EA overlay (friends, chat) crashed the game once: keep it out of this game only.
-  "$WINE" reg add 'HKCU\Software\Wine\AppDefaults\UnravelTwo.exe\DllOverrides' /v igo64 /d "" /f >/dev/null
+  # Do not block the EA overlay (igo64.dll) here, although it crashed the game once: the EA launcher then waits 35 s for it
+  # and the EA app gives the game up. An earlier version of this recipe did, so take that away.
+  "$WINE" reg delete 'HKCU\Software\Wine\AppDefaults\UnravelTwo.exe\DllOverrides' /v igo64 /f >/dev/null 2>&1 || true
 }
