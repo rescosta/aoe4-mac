@@ -46,7 +46,7 @@ export MULLION_CONFIG="${MULLION_CONFIG:-dxgi.forceSDR=True}" # HDR output rende
 unset DYLD_INSERT_LIBRARIES                                   # Steam's x86 overlay dylibs cannot load into arm64 Wine
 before_start() { :; }
 after_exit() { :; }
-PREFIX=; NAME="app $ID"
+PREFIX=; EXE=; watcher=; NAME="app $ID"
 [ -f "$GAME" ] && . "$GAME"
 [ "$ID" = 1466860 ] && PREFIX=pfx            # also without a recipe, as in earlier versions
 export WINEPREFIX="$M/${PREFIX:-prefixes/$ID}"
@@ -77,7 +77,15 @@ case "$exe" in steam2ea://*)
   ealog="$WINEPREFIX/drive_c/ProgramData/EA Desktop/Logs/EADesktop.log"
   synced() { LC_ALL=C grep -a 'Post game cloud sync completed' "$ealog" 2>/dev/null | tail -1 | sed -E 's/^[^[]*\[([0-9T:-]+).*/\1/'; }
   after_exit() { local end; end="$(date -u +%FT%T)"
-    for _ in $(seq 30); do [[ "$(synced)" < "$end" ]] || break; sleep 1; done; sleep 1; echo "launcher ended $end, EA cloud $(synced)" >> "$log"; } ;;
+    for _ in $(seq 30); do [[ "$(synced)" < "$end" ]] && pgrep -f 'EADesktop[.]exe' >/dev/null || break; sleep 1; done; sleep 1; echo "launcher ended $end, EA cloud $(synced)" >> "$log"; }
+  # If the EA app restarts during the game, its launcher never notices the game's end and Steam shows it as running for
+  # ever. End the session a minute after the game is gone.
+  watch_game() { local seen= gone=0
+    while sleep "${EA_WATCH_STEP:-5}"; do
+      if pgrep -f "[\\\\/]${EXE//./[.]}" >/dev/null; then seen=1 gone=0; elif [ -n "$seen" ]; then gone=$((gone+1)); fi
+      [ "$gone" -ge 12 ] && { echo "the game ended but the EA launcher did not: closing" >> "$log"; "$APP/Contents/MacOS/wineserver" -k; return; }
+    done; }
+  [ -n "${EXE:-}" ] && [ "$verb" = waitforexitandrun ] && { watch_game & watcher=$!; } ;;
 esac
 case "$exe" in /*) winexe="Z:$(printf '%s' "$exe" | tr '/' '\\')" ;; *) winexe="$exe" ;; esac
 # Keep Steam's working directory, as Proton does: install scripts pass paths relative to it.
@@ -88,6 +96,7 @@ if [ "$verb" = waitforexitandrun ] || [ "$verb" = run ]; then
   notch=(/usr/bin/env); [ "${AOE4_BELOW_NOTCH:-1}" = 1 ] && [ -x "$M/below-notch" ] && notch=("$M/below-notch")
   "${notch[@]}" "$WINE" 'C:\WineForge\msbridge.exe' "$winexe" "$@" >> "$log" 2>&1
   rc=$?
+  [ -n "${watcher:-}" ] && kill "$watcher" 2>/dev/null
   # MetalSharp's wineserver stays up with its services (winedevice.exe) after the game exits, so "-w" would never
   # return and Steam would show the game as running. The prefix is dedicated to this tool: shut it down.
   [ "$verb" = waitforexitandrun ] && { after_exit; "$APP/Contents/MacOS/wineserver" -k; }
