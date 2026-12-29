@@ -69,10 +69,12 @@ fi
 exe="$1"; shift
 # EA games: Steam hands us a link, not a program. The EA app's launcher opens it (as a C: path: with Z: it quits at once).
 case "$exe" in steam2ea://*)
-  ea="$WINEPREFIX/drive_c/Program Files/Electronic Arts/EA Desktop"; link="$exe"; exe=
-  for f in "$ea"/[0-9]*/"EA Desktop/EASteamLauncher.exe"; do [ -f "$f" ] && { [ -z "$exe" ] || [ "$f" -nt "$exe" ]; } && exe="$f"; done
-  [ -n "$exe" ] || { echo "the EA app is not installed in this prefix" >> "$log"; exit 1; }
-  exe="C:$(printf '%s' "${exe#"$WINEPREFIX/drive_c"}" | tr '/' '\\')"; set -- "$link" "$@"
+  ea="$WINEPREFIX/drive_c/Program Files/Electronic Arts/EA Desktop"; link="$exe"
+  ea_path() { local f; exe=   # the newest version: the EA app updates itself into a new folder
+    for f in "$ea"/[0-9]*/"EA Desktop/EASteamLauncher.exe"; do [ -f "$f" ] && { [ -z "$exe" ] || [ "$f" -nt "$exe" ]; } && exe="$f"; done
+    [ -n "$exe" ] || { echo "the EA app is not installed in this prefix" >> "$log"; exit 1; }
+    exe="C:$(printf '%s' "${exe#"$WINEPREFIX/drive_c"}" | tr '/' '\\')"; }
+  ea_path; set -- "$link" "$@"
   # The EA app sends the save to its cloud after the launcher ends (3 s here): wait for that before Wine is shut down.
   ealog="$WINEPREFIX/drive_c/ProgramData/EA Desktop/Logs/EADesktop.log"
   synced() { LC_ALL=C grep -a 'Post game cloud sync completed' "$ealog" 2>/dev/null | tail -1 | sed -E 's/^[^[]*\[([0-9T:-]+).*/\1/'; }
@@ -81,15 +83,34 @@ case "$exe" in steam2ea://*)
   # The EA app gives the game 15 s to answer. When both start together the game can be late: the EA app then quits and the
   # game waits minutes for it. So start the EA app first, hidden, and go on when it is signed in (or needs the user).
   signed_in() { LC_ALL=C grep -a 'state changed: .* -> authenticated' "$ealog" 2>/dev/null | tail -1 | sed -E 's/^[^[]*\[([0-9T:-]+).*/\1/'; }
-  start_ea() { local begin n=0 ini known=; begin="$(date -u +%FT%T)"
-    # The EA overlay (friends, chat) can crash a game: off, as in its Settings > Application. EA_OVERLAY=1 leaves it alone.
+  # The EA overlay (friends, chat) can crash a game: off, as in its Settings > Application. EA_OVERLAY=1 leaves it alone.
+  # The file is there once somebody has signed in; fails when nobody has.
+  ea_overlay_off() { local ini known=1
     for ini in "$WINEPREFIX"/drive_c/users/*/"AppData/Local/Electronic Arts/EA Desktop"/user_*.ini; do
-      [ -f "$ini" ] && known=1 || continue
+      [ -f "$ini" ] && known=0 || continue
       [ "${EA_OVERLAY:-0}" = 1 ] || LC_ALL=C grep -aqi '^user\.igoenabled=' "$ini" || printf 'user.igoenabled=0\r\n' >> "$ini"
     done
-    [ -n "$known" ] || return 0   # nobody signed in yet: the launcher shows the EA window for that
-    "$WINE" "${exe%\\*}\\EADesktop.exe" -silent >> "$log" 2>&1 &
-    while [[ "$(signed_in)" < "$begin" ]] && [ $n -lt 40 ]; do sleep 1; n=$((n+1)); done; sleep 2; echo "EA app ready after $n s" >> "$log"; }
+    return $known; }
+  open_ea() { local begin n=0 limit="$1"; shift; begin="$(date -u +%FT%T)"   # open_ea <seconds to wait> [options]
+    "$WINE" "${exe%\\*}\\EADesktop.exe" "$@" >> "$log" 2>&1 &
+    while [[ "$(signed_in)" < "$begin" ]]; do
+      [ $n -lt "$limit" ] || { echo "EA app not signed in after $n s" >> "$log"; return 1; }
+      [ $n -lt 30 ] || pgrep -f 'EADesktop[.]exe' >/dev/null || { echo "the EA app was closed before the sign-in" >> "$log"; return 1; }
+      sleep 1; n=$((n+1))
+    done; sleep 2; echo "EA app ready after $n s" >> "$log"; }
+  # First time: only the EA window, to sign in (15 minutes at most). The app reads the overlay setting when it starts, so
+  # end it as Windows does at sign-out, which lets it save the session, and start it again without the overlay.
+  start_ea() { local n=0
+    if ! ea_overlay_off; then
+      echo "first sign-in to the EA app" >> "$log"
+      open_ea 900 || return 0
+      while [ $n -lt 20 ] && ! compgen -G "$WINEPREFIX/drive_c/users/*/AppData/Local/Electronic Arts/EA Desktop/user_*.ini" >/dev/null; do sleep 1; n=$((n+1)); done
+      sleep 3; "$WINE" wineboot -e >> "$log" 2>&1 & n=0
+      while [ $n -lt 20 ] && pgrep -f 'EADesktop[.]exe' >/dev/null; do sleep 1; n=$((n+1)); done
+      echo "EA app closed after $n s" >> "$log"; "$APP/Contents/MacOS/wineserver" -k; sleep 1
+      ea_path; ea_overlay_off || return 0
+    fi
+    open_ea 40 -silent || true; }
   [ "$verb" = waitforexitandrun ] && start_ea
   # If the EA app restarts during the game, its launcher never notices the game's end and Steam shows it as running for
   # ever. End the session a minute after the game is gone.

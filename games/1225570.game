@@ -11,7 +11,12 @@ STEPS="EADesktopSetup:EADesktop.exe"   # Steam's mark for the EA app and the pro
 prepare() {
   if [ -z "$(find "$P/drive_c/Program Files/Electronic Arts" -name EADesktop.exe -print -quit 2>/dev/null)" ]; then
     echo "-- the EA app that comes with the game"
-    ( cd "$GAMEDIR/__Installer/Origin/redist/internal" && "$WINE" EAappInstaller.exe EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1 )
+    # In one Wine session: the installer gives the Windows Installer service 3 s to start, too little when Wine has just
+    # started. /quiet: no window, nothing to click.
+    ( cd "$GAMEDIR/__Installer/Origin/redist/internal" &&
+      "$WINE" cmd /c "net start msiserver & EAappInstaller.exe /quiet EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1" ) || true
+    [ -n "$(find "$P/drive_c/Program Files/Electronic Arts" -name EADesktop.exe -print -quit 2>/dev/null)" ] ||
+      { echo "the EA app was not installed: run this again"; exit 1; }
   fi
   local v k='HKLM\Software\Coldwood\UnravelTwo' dir; dir="Z:$(printf '%s' "$GAMEDIR" | tr '/' '\\')"
   for v in 32 64; do
