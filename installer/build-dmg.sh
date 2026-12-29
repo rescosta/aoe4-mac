@@ -7,7 +7,7 @@ VERSION="${1:-0.3.1}"; D="$K/dist"; S="$D/stage"; A="$S/AoE4 Mac.app"
 rm -rf "$S"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources/aoe4-mac"
 shasum -a 256 -c SHA256SUMS
 swiftc -O -swift-version 5 -target arm64-apple-macos26.0 -o "$A/Contents/MacOS/AoE4Mac" installer/main.swift
-cp -R setup.sh SHA256SUMS LICENSE LICENSES README.md README.pt-BR.md audio display fex mullion steam-bridge steam-tool scripts tests wine "$A/Contents/Resources/aoe4-mac/"
+cp -R setup.sh SHA256SUMS LICENSE LICENSES games README.md README.pt-BR.md audio display fex mullion steam-bridge steam-tool scripts tests wine "$A/Contents/Resources/aoe4-mac/"
 cp installer/AppIcon.icns "$A/Contents/Resources/"   # drawn by installer/make-icon.swift
 cat > "$A/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>

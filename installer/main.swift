@@ -1,5 +1,10 @@
-// AoE4 Mac installer: checks the Mac, then runs the project's own setup.sh and map-aoe4.sh and shows their output.
+// The app: checks the Mac, lists the games that have a recipe in games/, and turns each one on or off with the project's
+// own setup.sh and map-game.sh, showing their output.
 import SwiftUI
+
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "AoE4 Mac"
+let project = (Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")).appendingPathComponent("aoe4-mac")
+let steam = NSHomeDirectory() + "/Library/Application Support/Steam"
 
 let portuguese = Locale.preferredLanguages.first?.hasPrefix("pt") ?? false
 func t(_ pt: String, _ en: String) -> String { portuguese ? pt : en }
@@ -11,12 +16,13 @@ struct Check: Identifiable {
     var link: String? = nil
 }
 
-func systemChecks() -> [Check] {
-    let fm = FileManager.default, home = NSHomeDirectory()
-    let steam = home + "/Library/Application Support/Steam"
-    var arm: Int32 = 0, size = MemoryLayout<Int32>.size
-    sysctlbyname("hw.optional.arm64", &arm, &size, nil, 0)
-    let os = ProcessInfo.processInfo.operatingSystemVersion
+struct Game: Identifiable {
+    enum State { case missing, off, on }
+    let id: String, name: String, played: Bool, tested: String
+    let state: State
+}
+
+func steamLibraries() -> [String] {
     var libraries = [steam]
     if let vdf = try? String(contentsOfFile: steam + "/steamapps/libraryfolders.vdf", encoding: .utf8) {
         for line in vdf.split(separator: "\n") {
@@ -24,7 +30,40 @@ func systemChecks() -> [Check] {
             if parts.count == 2, parts[0] == "path" { libraries.append(parts[1]) }
         }
     }
-    let game = libraries.contains { fm.fileExists(atPath: $0 + "/steamapps/common/Age of Empires IV/RelicCardinal.exe") }
+    return libraries
+}
+
+/// The app ids that Steam starts with our tool: the CompatToolMapping block of config.vdf.
+func mappedGames() -> Set<String> {
+    guard let vdf = try? String(contentsOfFile: steam + "/config/config.vdf", encoding: .utf8),
+          let start = vdf.range(of: "\"CompatToolMapping\"") else { return [] }
+    let end = vdf.range(of: "\n\t\t\t\t}", range: start.upperBound..<vdf.endIndex)?.lowerBound ?? vdf.endIndex
+    let entry = #/"(\d+)"\s*\{\s*"name"\s*"bridgeplay-proton-metalsharp-fex"/#
+    return Set(vdf[start.upperBound..<end].matches(of: entry).map { String($0.1) })
+}
+
+func recipes() -> [Game] {
+    let fm = FileManager.default, dir = project.appendingPathComponent("games"), libraries = steamLibraries(), on = mappedGames()
+    let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "game" }
+    return files.compactMap { file in
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        func value(_ key: String) -> String {
+            guard let line = text.split(separator: "\n").first(where: { $0.hasPrefix(key + "=") }) else { return "" }
+            let raw = line.dropFirst(key.count + 1)
+            return raw.hasPrefix("\"") ? String(raw.dropFirst().prefix { $0 != "\"" }) : String(raw.prefix { $0 != " " })
+        }
+        let id = file.deletingPathExtension().lastPathComponent
+        let here = libraries.contains { fm.fileExists(atPath: $0 + "/steamapps/common/" + value("FOLDER")) }
+        return Game(id: id, name: value("NAME"), played: value("STATUS") == "played", tested: value("TESTED"),
+                    state: !here ? .missing : on.contains(id) ? .on : .off)
+    }.sorted { $0.name < $1.name }
+}
+
+func systemChecks() -> [Check] {
+    let fm = FileManager.default, home = NSHomeDirectory()
+    var arm: Int32 = 0, size = MemoryLayout<Int32>.size
+    sysctlbyname("hw.optional.arm64", &arm, &size, nil, 0)
+    let os = ProcessInfo.processInfo.operatingSystemVersion
     let tools = (try? fm.contentsOfDirectory(atPath: steam + "/compatibilitytools.d")) ?? []
     let bridge = tools.contains { $0.hasPrefix("bridgeplay-proton-winecx") }
     let installed = fm.fileExists(atPath: home + "/wine-patch/ms17/app-live/MetalSharp-Wine.app")
@@ -38,8 +77,6 @@ func systemChecks() -> [Check] {
         Check(id: "Bridgeplay", ok: bridge,
               help: t("Instale o Bridgeplay e conclua a configuração dele.", "Install Bridgeplay and finish its setup."),
               link: "https://github.com/raymondchins/Bridgeplay/releases/latest"),
-        Check(id: "Age of Empires IV", ok: game,
-              help: t("Instale o jogo pela Steam e abra-o uma vez.", "Install the game in Steam and open it once."), link: "steam://install/1466860"),
         Check(id: t("Espaço livre (12 GB)", "Free space (12 GB)"), ok: installed || free > 12_000_000_000,
               help: t("Libere espaço no disco.", "Free up some disk space.")),
     ]
@@ -51,17 +88,21 @@ func systemChecks() -> [Check] {
     @Published var running = false
     @Published var result: Bool?
     @Published var checks = systemChecks()
+    @Published var games = recipes()
     var ready: Bool { checks.allSatisfy(\.ok) }
 
     func run(_ scripts: [[String]]) {
         running = true; result = nil; log = ""; step = 0
-        let root = Bundle.main.resourceURL!.appendingPathComponent("aoe4-mac")
         Task {
             var ok = true
-            for script in scripts where ok { ok = await launch(root, script) }
-            running = false; result = ok; checks = systemChecks()
+            for script in scripts where ok { ok = await launch(project, script) }
+            running = false; result = ok; refresh()
         }
     }
+
+    func refresh() { checks = systemChecks(); games = recipes() }
+    func turnOn(_ game: Game) { run([["setup.sh", game.id], ["steam-tool/map-game.sh", game.id]]) }
+    func turnOff(_ game: Game) { run([["steam-tool/map-game.sh", game.id, "undo"]]) }
 
     private func launch(_ root: URL, _ script: [String]) async -> Bool {
         let process = Process(), pipe = Pipe()
@@ -80,15 +121,42 @@ func systemChecks() -> [Check] {
     }
 }
 
+struct GameRow: View {
+    let game: Game
+    @ObservedObject var runner: Runner
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(game.name).font(.headline)
+                    Text(game.played ? t("testado jogando", "played") : t("ainda não testado jogando", "not played yet"))
+                        .font(.caption).foregroundStyle(game.played ? .green : .orange)
+                }
+                Text(game.tested).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            switch game.state {
+            case .missing: Link(t("Instalar na Steam", "Install in Steam"), destination: URL(string: "steam://install/" + game.id)!)
+            case .off: Button(t("Ligar", "Turn on")) { runner.turnOn(game) }.buttonStyle(.borderedProminent).disabled(runner.running || !runner.ready)
+            case .on:
+                Text(t("Ligado", "On")).foregroundStyle(.green)
+                Button(t("Atualizar", "Update")) { runner.turnOn(game) }.disabled(runner.running || !runner.ready)
+                Button(t("Voltar ao Bridgeplay", "Back to Bridgeplay")) { runner.turnOff(game) }.disabled(runner.running)
+            }
+        }
+        .padding(10).background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+    }
+}
+
 struct ContentView: View {
     @StateObject private var runner = Runner()
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Age of Empires IV").font(.largeTitle.bold())
-            Text(t("Prepara a sua cópia da Steam para rodar no Mac sem o Rosetta. Só o AoE IV muda; os outros jogos ficam como estão.",
-                   "Sets up your Steam copy to run on the Mac without Rosetta. Only AoE IV changes; other games stay as they are."))
+            Text(appName).font(.largeTitle.bold())
+            Text(t("Roda os seus jogos de Windows da Steam sem o Rosetta. Ligue um jogo aqui e clique em Jogar na Steam, como sempre.",
+                   "Runs your Windows games from Steam without Rosetta. Turn a game on here and press Play in Steam, as always."))
                 .fixedSize(horizontal: false, vertical: true)
-            ForEach(runner.checks) { check in
+            ForEach(runner.checks.filter { !$0.ok }) { check in
                 HStack {
                     Image(systemName: check.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                         .foregroundStyle(check.ok ? .green : .orange)
@@ -99,18 +167,17 @@ struct ContentView: View {
                     }
                 }
             }
+            ForEach(runner.games) { game in GameRow(game: game, runner: runner) }
             HStack {
-                Button(t("Instalar", "Install")) { runner.run([["setup.sh"], ["steam-tool/map-aoe4.sh"]]) }
-                    .buttonStyle(.borderedProminent).disabled(runner.running || !runner.ready)
-                Button(t("Desfazer", "Undo")) { runner.run([["steam-tool/map-aoe4.sh", "undo"]]) }.disabled(runner.running)
-                Button(t("Verificar de novo", "Check again")) { runner.checks = systemChecks() }.disabled(runner.running)
+                Text(t("Na primeira vez baixa cerca de 1,7 GB. A Steam fecha e reabre no final. Saia do jogo antes.",
+                       "The first time downloads about 1.7 GB. Steam quits and reopens at the end. Quit the game first."))
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button(t("Verificar de novo", "Check again")) { runner.refresh() }.disabled(runner.running)
             }
-            Text(t("Baixa cerca de 1,7 GB. A Steam fecha e reabre no final. Saia do jogo antes.",
-                   "Downloads about 1.7 GB. Steam quits and reopens at the end. Quit the game first."))
-                .font(.callout).foregroundStyle(.secondary)
             if runner.running { ProgressView(value: Double(runner.step), total: 8) }
             if let ok = runner.result {
-                Text(ok ? t("Pronto! Se instalou, clique em Jogar na Steam e escolha a maior resolução nas opções de vídeo.", "Done! If you installed, press Play in Steam and pick the highest resolution in the graphics options.")
+                Text(ok ? t("Pronto! Clique em Jogar na Steam.", "Done! Press Play in Steam.")
                         : t("Não terminou. Veja o motivo no registro abaixo.", "Not finished. See the reason in the log below."))
                     .bold().foregroundStyle(ok ? .green : .red)
             }
@@ -119,7 +186,7 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .defaultScrollAnchor(.bottom).frame(minHeight: 140).padding(6).background(.quaternary, in: .rect(cornerRadius: 6))
-            Text(t("Projeto não oficial, sem ligação com Microsoft, Relic ou Valve.", "Unofficial: not affiliated with Microsoft, Relic or Valve."))
+            Text(t("Projeto não oficial, sem ligação com a Valve nem com os donos dos jogos.", "Unofficial: not affiliated with Valve or the owners of the games."))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(22).frame(minWidth: 620, minHeight: 600)
@@ -127,9 +194,10 @@ struct ContentView: View {
 }
 
 struct InstallerApp: App {
-    var body: some Scene { WindowGroup("AoE4 Mac") { ContentView() } }
+    var body: some Scene { WindowGroup(appName) { ContentView() } }
 }
 
 if CommandLine.arguments.contains("--check") {
     for c in systemChecks() { print(c.ok ? "ok     " : "missing", c.id) }
+    for g in recipes() { print(g.state, g.id, g.name, g.played ? "played" : "not played", "|", g.tested) }
 } else { InstallerApp.main() }

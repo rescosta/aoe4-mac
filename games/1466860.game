@@ -1,0 +1,25 @@
+# Age of Empires IV. Read by setup.sh, steam-tool/run and the app; lines with "export" reach the game.
+NAME="Age of Empires IV"
+FOLDER="Age of Empires IV"
+EXE="RelicCardinal.exe"
+STATUS=played
+TESTED="M2 Pro, macOS 27.2.1: campaign and online matches up to 67 minutes"
+PREFIX=pfx
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-wbemprox=d}"   # skips the WMI "Free RAM Check" stall
+
+# The game's voice chat (PartyWin.dll) crashed the game in an online match: turn it off once for each player. Turned on
+# again in the game's options, it stays on. AOE4_KEEP_VOICE_CHAT=1 in extra.env skips this.
+before_start() {
+  local user mark f
+  [ "${AOE4_KEEP_VOICE_CHAT:-0}" != 1 ] || return 0
+  for user in "$WINEPREFIX"/drive_c/users/*/Documents/"My Games/Age of Empires IV"/Users/*/; do
+    mark="$M/voice-chat-off.$(basename "$user")"
+    [ -f "$user/configuration_user.lua" ] && [ ! -f "$mark" ] || continue
+    grep -q '"usevoicechat"' "$user/configuration_user.lua" || continue
+    cp -p "$user/configuration_user.lua" "$mark.backup.lua" || continue
+    for f in "$user/configuration_user.lua" "$user/cloud/configuration_user.lua"; do
+      [ -f "$f" ] && perl -0pi -e 's/("usevoicechat",\s*variantBool = )true/$1false/' "$f"
+    done
+    touch "$mark"; echo "voice chat turned off for $(basename "$user")" >> "$log"
+  done
+}

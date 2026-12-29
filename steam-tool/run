@@ -3,13 +3,13 @@
 # Runs a Windows game with MetalSharp-Wine 17.0 (native ARM64 Wine) and a FEX build carrying the
 # ageofempires-android patches (traps, self-modifying code, syscall registers), instead of x86 Wine under Rosetta.
 # The game talks to this Mac Steam through MetalSharp's native Steam bridge (lsteamclient + steamclient.dylib).
-# Prefix: ~/wine-patch/ms17/pfx. An earlier MetalSharp 5.0 setup in ~/wine-patch/metalsharp still works:
+# Prefix: ~/wine-patch/ms17/pfx for AoE IV, ~/wine-patch/ms17/prefixes/<appid> for the others. An earlier MetalSharp 5.0 setup in ~/wine-patch/metalsharp still works:
 # create the file ~/wine-patch/metalsharp/use-ms5 to use it, delete the file to come back.
 # Steam calls: run <verb> <command...>; verbs: waitforexitandrun, run, getcompatpath, getnativepath.
 M="$HOME/wine-patch/ms17"
 [ -f "$HOME/wine-patch/metalsharp/use-ms5" ] && M="$HOME/wine-patch/metalsharp"
 APP="$M/app-live/MetalSharp-Wine.app"
-export WINEPREFIX="$M/pfx"
+ID="${SteamAppId:-0}"; GAME="$HOME/wine-patch/ms17/games/$ID.game"   # the recipe, from games/ in the project
 WINE="$APP/Contents/MacOS/wine"
 log="${STEAM_COMPAT_DATA_PATH:-$M}/metalsharp-run.log"
 verb="$1"; shift
@@ -41,32 +41,28 @@ fi
 # options (NAME=value %command%) still win.
 export WINEDEBUG="${WINEDEBUG:--all}"
 export WINEFORGE_STEAM_BRIDGE=1
-export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-wbemprox=d}"     # AoE IV: skips the WMI "Free RAM Check" stall
 export MTL_HUD_ENABLED="${MTL_HUD_ENABLED:-1}"                # Metal HUD; set MTL_HUD_ENABLED=0 in extra.env to hide it
 export MULLION_CONFIG="${MULLION_CONFIG:-dxgi.forceSDR=True}" # HDR output renders black on this Mac setup
 unset DYLD_INSERT_LIBRARIES                                   # Steam's x86 overlay dylibs cannot load into arm64 Wine
-# Optional tuning/testing variables (NAME=value lines), e.g. FEX_* or MULLION_* settings under test.
-[ -f "$M/extra.env" ] && { set -a; . "$M/extra.env"; set +a; echo "extra.env: $(grep -v '^#' "$M/extra.env" | tr '\n' ' ')" >> "$log"; }
+before_start() { :; }
+PREFIX=; NAME="app $ID"
+[ -f "$GAME" ] && . "$GAME"
+[ "$ID" = 1466860 ] && PREFIX=pfx            # also without a recipe, as in earlier versions
+export WINEPREFIX="$M/${PREFIX:-prefixes/$ID}"
+# Optional variables (NAME=value lines), e.g. FEX_* or MULLION_* settings under test: extra.env is AoE IV's file,
+# games/<appid>.env another game's. The defaults come first, so the file wins.
+extra="$M/extra.env"
+if [ "$ID" != 1466860 ]; then
+  extra="$M/games/$ID.env"
+  export FEX_EXP_SKIP_CALLRET_RESET=1 FEX_EXP_FASTRAISE=0 MULLION_SHADER_CACHE_PATH="$M/shader-cache-$ID"
+  mkdir -p "$MULLION_SHADER_CACHE_PATH"
+fi
+[ -f "$extra" ] && { set -a; . "$extra"; set +a; echo "$(basename "$extra"): $(grep -v '^#' "$extra" | tr '\n' ' ')" >> "$log"; }
 
 [ -x "$WINE" ] || { echo "MetalSharp app missing: $APP" >> "$log"; exit 1; }
 [ -f "$WINEPREFIX/drive_c/WineForge/msbridge.exe" ] || { echo "prefix not prepared (msbridge.exe missing)" >> "$log"; exit 1; }
 
-# The game's voice chat (PartyWin.dll) crashed the game in an online match: turn it off once for each player. Turned on
-# again in the game's options, it stays on. AOE4_KEEP_VOICE_CHAT=1 in extra.env skips this.
-voice_chat_off() {
-  local user mark f
-  for user in "$WINEPREFIX"/drive_c/users/*/Documents/"My Games/Age of Empires IV"/Users/*/; do
-    mark="$M/voice-chat-off.$(basename "$user")"
-    [ -f "$user/configuration_user.lua" ] && [ ! -f "$mark" ] || continue
-    grep -q '"usevoicechat"' "$user/configuration_user.lua" || continue
-    cp -p "$user/configuration_user.lua" "$mark.backup.lua" || continue
-    for f in "$user/configuration_user.lua" "$user/cloud/configuration_user.lua"; do
-      [ -f "$f" ] && perl -0pi -e 's/("usevoicechat",\s*variantBool = )true/$1false/' "$f"
-    done
-    touch "$mark"; echo "voice chat turned off for $(basename "$user")" >> "$log"
-  done
-}
-[ "$verb" = waitforexitandrun ] && [ "${SteamAppId:-}" = 1466860 ] && [ "${AOE4_KEEP_VOICE_CHAT:-0}" != 1 ] && voice_chat_off
+[ "$verb" = waitforexitandrun ] && before_start
 
 # Windows path for the program Steam hands us (absolute Mac path -> Z:\...).
 exe="$1"; shift
