@@ -1,0 +1,24 @@
+# Unravel Two
+NAME="Unravel Two"
+FOLDER="UnravelTwo"
+EXE="UnravelTwo.exe"
+STATUS=opens
+TESTED="M2 Pro, macOS 27.2.1: starts, sign-in to the EA app works, picture fine; short test only"
+STEPS="EADesktopSetup:EADesktop.exe"   # Steam's mark for the EA app and the program that must exist
+
+# Runs once, when the prefix is made or refreshed: what Steam's install script does, in our prefix.
+prepare() {
+  if [ -z "$(find "$P/drive_c/Program Files/Electronic Arts" -name EADesktop.exe -print -quit 2>/dev/null)" ]; then
+    echo "-- the EA app that comes with the game"
+    ( cd "$GAMEDIR/__Installer/Origin/redist/internal" && "$WINE" EAappInstaller.exe EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1 )
+  fi
+  local v k='HKLM\Software\Coldwood\UnravelTwo' dir; dir="Z:$(printf '%s' "$GAMEDIR" | tr '/' '\\')"
+  for v in 32 64; do
+    "$WINE" reg add "$k" /v "Install Dir" /d "$dir" /f "/reg:$v"
+    "$WINE" reg add "$k" /v "Product GUID" /d "{5DB117FE-6F05-40AC-B7A3-5C67641F14C0}" /f "/reg:$v"
+    "$WINE" reg add "$k" /v DisplayName /d "UNRAVEL™ two" /f "/reg:$v"
+    "$WINE" reg query "$k" /v locale "/reg:$v" >/dev/null 2>&1 || "$WINE" reg add "$k" /v locale /d en_US /f "/reg:$v"
+  done >/dev/null
+  # The EA overlay (friends, chat) crashed the game once: keep it out of this game only.
+  "$WINE" reg add 'HKCU\Software\Wine\AppDefaults\UnravelTwo.exe\DllOverrides' /v igo64 /d "" /f >/dev/null
+}

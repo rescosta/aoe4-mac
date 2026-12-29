@@ -57,4 +57,11 @@ cp "$MSBRIDGE" "$P/drive_c/WineForge/msbridge.exe"
 if ! "$WINE" reg query 'HKCU\Software\Wine\Mac Driver' /v RetinaMode >/dev/null 2>&1; then
   "$WINE" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /d "${AOE4_RETINA:-y}" /f
 fi
+# What the game itself needs in the prefix (registry keys, its shop's app...), from its recipe. GAMEDIR is its folder in Steam.
+if declare -F prepare >/dev/null; then
+  GAMEDIR="$HOME/Library/Application Support/Steam/steamapps/common/$FOLDER"
+  while IFS= read -r lib; do [ -d "$lib/steamapps/common/$FOLDER" ] && GAMEDIR="$lib/steamapps/common/$FOLDER"; done \
+    < <(sed -nE 's/^[[:space:]]*"path"[[:space:]]+"(.*)"/\1/p' "$HOME/Library/Application Support/Steam/steamapps/libraryfolders.vdf" 2>/dev/null)
+  prepare
+fi
 "$A/MacOS/wineserver" -k 2>/dev/null || true
