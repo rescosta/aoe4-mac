@@ -6,6 +6,7 @@ ID="$1"; . "$K/games/$ID.game"; P="$M/${PREFIX:-prefixes/$ID}"
 OUT="$M/out"; MSBRIDGE="$K/steam-bridge/msbridge.exe"; [ -f "$OUT/msbridge.exe" ] && MSBRIDGE="$OUT/msbridge.exe"
 A="$M/app-live/MetalSharp-Wine.app/Contents"; WINE="$A/MacOS/wine"; export WINEPREFIX="$P" WINEDEBUG=-all
 
+/bin/bash "$K/scripts/check-prefix.sh" "$ID" "$P" "$HOME/Library/Application Support/Steam/steamapps/compatdata/$ID/pfx"
 if [ ! -d "$P/drive_c" ]; then
   mkdir -p "$(dirname "$P")"
   if [ "$ID" = 1466860 ] && [ -d "$OLD/pfx/drive_c" ]; then
