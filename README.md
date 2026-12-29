@@ -279,8 +279,8 @@ has the problem all the time, even in the menu. First two minutes of the first c
 | `wineserver` | 42 to 43% of a core | 2% |
 | Game, all threads | 287 to 292% | 229% |
 
-The "after" session used a small change of ours in `ntdll.dll` that avoids the same overflow. A later session had both changes:
-`wineserver` stayed at 3%. FPS did not change, because the graphics chip is the limit on this Mac.
+The "after" session used a small change of ours in `ntdll.dll` that avoids the same overflow. With v0.3.1 as
+released, a session of a minute and a half: `wineserver` at 3%. FPS did not change, because the graphics chip is the limit on this Mac.
 
 **`ntdll.so`.**
 Returning to emulated code no longer needs a signal, which is slow on macOS, and the x86 flags PF, AF and DF are kept
