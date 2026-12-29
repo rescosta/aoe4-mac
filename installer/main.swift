@@ -2,7 +2,7 @@
 // own setup.sh and map-game.sh, showing their output.
 import SwiftUI
 
-let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "AoE4 Mac"
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Bring to Mac"
 let project = (Bundle.main.resourceURL ?? URL(fileURLWithPath: ".")).appendingPathComponent("aoe4-mac")
 let steam = NSHomeDirectory() + "/Library/Application Support/Steam"
 
