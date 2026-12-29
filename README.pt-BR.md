@@ -87,29 +87,53 @@ Para instalar sem Retina: `AOE4_RETINA=n ./setup.sh` na primeira vez.
 
 ## Problemas conhecidos
 
-**O jogo pode fechar sozinho numa partida online com o chat de voz ligado. Deixe o chat de voz do jogo desligado** e use
-outro programa, como o Discord. Só silenciar o microfone não basta.
+**O jogo fechou uma vez numa partida online com o chat de voz ligado.** A causa foi corrigida e uma partida longa com a voz
+ligada foi até o fim, mas o lançador ainda desliga o chat de voz por segurança.
 
-- **Visto uma vez:** aos 24 minutos de uma partida online, dentro do chat de voz do jogo (`PartyWin.dll`).
+- **Visto uma vez:** aos 24 minutos de uma partida online, antes da correção, dentro do chat de voz do jogo (`PartyWin.dll`).
 - **Causa provável:** um defeito do Wine. Quando uma pausa enche o buffer do microfone, o jogo é mandado ler depois do fim.
 - **Chat de voz desligado:** o lançador desliga uma vez para cada jogador. Em instalação nova, isso vale a partir da segunda
-  abertura, porque o jogo só cria o arquivo de opções na primeira: **desligue você mesmo antes da primeira partida online.**
+  abertura, porque o jogo só cria o arquivo de opções na primeira.
   Se você ligar de novo, ele continua ligado. `AOE4_KEEP_VOICE_CHAT=1` no `extra.env` evita o desligamento.
-- **Correção, ainda não confirmada numa partida longa:** o `setup.sh` corrige a nossa cópia do driver de áudio do MetalSharp
+- **Correção:** o `setup.sh` corrige a nossa cópia do driver de áudio do MetalSharp
   (`scripts/fix-audio.sh`; `--undo` volta ao original). A mudança no código está em `audio/capture-overrun.patch`, sob a
-  LGPL 2.1 do Wine. Ela passou num teste das funções do driver com som sintético.
+  LGPL 2.1 do Wine.
+- **Teste:** uma partida online de 67 minutos com a voz ligada e o microfone aberto, sem queda. Ela usou o driver do
+  [MetalSharp-Wine#380](https://github.com/metalsharp/MetalSharp-Wine/pull/380), que faz a mesma correção.
 
-## Correção do Wine
+## Correções do Wine
 
-O `setup.sh` troca o `ntdll.so` da nossa cópia do MetalSharp por uma versão corrigida (`scripts/fix-wine.sh`; `--undo`
-volta ao original). A volta ao código emulado não precisa mais de um sinal do macOS, que é lento, e três indicadores do
-processador (PF, AF e DF) são mantidos quando uma tarefa é pausada. O código está em `wine/*.patch`.
+O `setup.sh` troca o `ntdll.so` e o `wineserver` da nossa cópia do MetalSharp por versões corrigidas (`scripts/fix-wine.sh`;
+`--undo` volta aos originais). O código está em `wine/*.patch`.
+
+**`wineserver`, novo na v0.3.1.** Um programa com um temporizador parado se mantinha ocupado à toa, e o `wineserver` também,
+com cerca de meio núcleo cada. O Wine corrigiu isso em 14 de dezembro (commit `7a89cb87c7`, de Piotr Caban), depois da versão
+que o MetalSharp 17.0 usa. O AoE IV tem o problema o tempo todo, até no menu. Primeiros dois minutos da primeira missão da
+campanha, medianas:
+
+| | Antes | Depois |
+|---|---|---|
+| `wineserver` | 42 a 43% de um núcleo | 2% |
+| Jogo, todas as tarefas | 287 a 292% | 229% |
+
+A partida "depois" usou uma pequena mudança nossa no `ntdll.dll`, que evita o mesmo estouro. Com a v0.3.1 como
+foi publicada, numa partida de um minuto e meio, o `wineserver` ficou em 3%. O FPS não mudou, porque neste Mac o limite é a placa de vídeo.
+
+**`ntdll.so`.** A volta ao código emulado não precisa mais de um sinal do macOS, que é lento, e três indicadores do
+processador (PF, AF e DF) são mantidos quando uma tarefa é pausada.
 
 - Com o FEX deste projeto e 4 tarefas: de 2,4 para 1,6 µs por exceção. Com 1 tarefa não muda (0,54 e 0,53 µs).
 - Com a mudança menor do FEX proposta ao MetalSharp, uma pausa de uns 4 s depois do início da missão apareceu em 3 de 3
   partidas com o Wine original e em nenhuma das 2 com esta correção. Ela não aumenta o FPS.
 - Com tudo o que está na v0.3.0, pela Steam e pelo Bridgeplay, no M2 Pro (3024x1890, Alta, escala 70%, limite em 60): 3,5
   minutos da primeira missão da campanha tiveram média de 43 FPS e pior momento de 35,5, sem pausa longa.
+
+## Mullion
+
+O `setup.sh` põe um Mullion mais novo na nossa cópia (`scripts/fix-mullion.sh`; `--undo` volta ao original). O AoE IV pede duas
+vezes por quadro a mesma cópia suavizada da imagem, e a nossa mudança dispensa a segunda. O ganho é de cerca de 1 FPS. Na
+primeira abertura os shaders são preparados de novo, então espere engasgos curtos nos primeiros minutos. Detalhes em
+`mullion/README.md`.
 
 ## Correções do FEX na v0.3.0
 
@@ -122,13 +146,15 @@ apareceram quando abrimos outro jogo, o It Takes Two, que fechava em 6 segundos,
 
 O It Takes Two agora abre, mas ainda não jogamos com este FEX, e só o AoE IV usa esta ferramenta.
 
-## Propostas ao MetalSharp
+## Propostas ao MetalSharp e ao Mullion
 
 O Age of Empires IV é a base de teste: gera milhares de exceções por segundo e reescreve o próprio código o tempo todo.
 Carregamos a primeira missão da campanha mais de 20 vezes para descobrir de quais correções ele precisa, e jogamos cinco
 sessões com elas.
 
-- Wine: [#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371)
+- Wine: [#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371) e
+  [#390](https://github.com/metalsharp/MetalSharp-Wine/pull/390)
+- Mullion: [dttdrv/mullion#809](https://github.com/dttdrv/mullion/pull/809)
 - FEX: [#373](https://github.com/metalsharp/MetalSharp-Wine/pull/373),
   [#374](https://github.com/metalsharp/MetalSharp-Wine/pull/374) e o plano na
   [#372](https://github.com/metalsharp/MetalSharp-Wine/issues/372)
@@ -141,7 +167,7 @@ Este projeto mantém as próprias cópias até uma versão do MetalSharp trazer 
 |---|---|
 | O clique do mouse cai fora do lugar | Escolha no jogo a maior resolução da lista (no MacBook Pro 14", 3024x1890) em tela cheia, ou use o modo janela |
 | Engasgos curtos, umas duas vezes por segundo, que pioram com a partida | Desligue o **treinamento dinâmico** nas opções do jogo |
-| O jogo fecha sozinho numa partida online | Deixe o **chat de voz do jogo desligado** e use outro programa, como o Discord (veja **Problemas conhecidos**) |
+| O jogo fecha sozinho numa partida online | Desligue o **chat de voz do jogo** e use outro programa, como o Discord (veja **Problemas conhecidos**) |
 | FPS preso em 30 | Aumente o limite de FPS nas opções de vídeo do jogo |
 | Tela preta depois da página de acessibilidade | Desligue o HDR (veja o README em inglês) |
 | O jogo perde a conexão online | Veja `scripts/net-fix.sh` e **leia antes o aviso de segurança**: ele enfraquece uma checagem de certificados |
@@ -152,7 +178,7 @@ Este projeto mantém as próprias cópias até uma versão do MetalSharp trazer 
 
 ## Avisos
 
-- No modo **online**, só duas partidas foram testadas no M2 Pro: uma caiu aos 24 minutos, no chat de voz; a outra, com a v0.3.0 e a voz desligada, foi até o fim (uns 40 minutos, média de 33,6 FPS, cerca de 28 perto do fim). Usar é por sua conta e risco.
+- No modo **online**, três partidas foram testadas no M2 Pro: uma caiu aos 24 minutos, no chat de voz, antes da correção; uma com a v0.3.0 e a voz desligada foi até o fim (uns 40 minutos, média de 33,6 FPS); e uma de 67 minutos com a voz ligada também (média de 35,6 FPS). Usar é por sua conta e risco.
 - O Wine não isola o jogo: programas de Windows nesse ambiente podem ler e gravar os seus arquivos.
 - Não publique o `config.vdf` nem as cópias dele: podem conter o acesso à sua conta da Steam.
 - Este projeto não remove nem contorna a proteção do jogo, e não vai fazer isso.

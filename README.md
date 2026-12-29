@@ -17,6 +17,8 @@ Fork of [Coderunner07/aoe4-mac](https://github.com/Coderunner07/aoe4-mac), which
 - **MetalSharp-Wine 17.0** instead of 5.0, with the FEX patches ported to its FEX (`fex/patches`). An existing 5.0 setup
   is left alone; its settings and saves are copied.
 - **Retina**, and clicks that land in the right place on MacBooks with a camera housing (`display/below-notch.c`).
+- **Wine and Mullion fixes** on top of MetalSharp 17.0 (`wine/`, `mullion/`): less work for the processor and one repeated
+  copy of the picture less per frame.
 - `tests/smctest.c` checks self-modifying code, exceptions and hardware breakpoints.
 - `scripts/build-local.sh` builds the FEX DLL and `msbridge.exe` from source, and `setup.sh` prefers those builds.
 - `installer/` builds a DMG with a small app that checks the Mac, installs everything and can undo it.
@@ -53,17 +55,19 @@ grew from 50 to 90 ms over a 35-minute match. With it off, minutes 4 to 8 went f
 
 ## Known issues
 
-**The game can close during an online match with its voice chat on. Keep the game's voice chat off** and use another
-program, such as Discord. Muting the microphone is not enough.
+**The game closed once during an online match with its voice chat on.** The cause is corrected and one long match with voice
+chat on ran to the end, but the launcher still turns voice chat off to be safe.
 
-- **Seen once:** 24 minutes into an online match, inside the game's voice chat (`PartyWin.dll`).
+- **Seen once:** 24 minutes into an online match, before the fix, inside the game's voice chat (`PartyWin.dll`).
 - **Likely cause:** a Wine bug. After a pause fills the microphone buffer, the game is told to read past its end.
 - **Voice chat off:** the launcher turns it off once for each player. On a new install this happens from the second start,
-  because the game creates its options file the first time it runs: **turn it off yourself before your first online match.**
+  because the game creates its options file the first time it runs.
   If you turn it on again, it stays on. `AOE4_KEEP_VOICE_CHAT=1` in `extra.env` skips this.
-- **Fix, not yet confirmed in a long match:** `setup.sh` corrects our copy of MetalSharp's audio driver
+- **Fix:** `setup.sh` corrects our copy of MetalSharp's audio driver
   (`scripts/fix-audio.sh`; `--undo` restores the original). The source change is `audio/capture-overrun.patch`, under
-  Wine's LGPL 2.1. It passed a test of the driver's functions with synthetic sound.
+  Wine's LGPL 2.1.
+- **Tested:** one online match of 67 minutes with voice chat on and the microphone open, with no crash. It used the driver of
+  [MetalSharp-Wine#380](https://github.com/metalsharp/MetalSharp-Wine/pull/380), which makes the same correction.
 
 ## Requirements
 
@@ -205,14 +209,15 @@ always loads its built-in `libarm64ecfex.dll`. So always replace the file (in `a
 
 ## Security notes
 
-- **Prebuilt binaries.** `fex/bin/libarm64ecfex-aoe4.dll`, `wine/bin/ntdll.so`, `steam-bridge/msbridge.exe`,
-  `display/bin/below-notch` and `tests/exbench.exe` are unsigned local builds. `SHA256SUMS` detects damage, but it does not prove what they were built from. If you would
-  rather not trust them, `scripts/build-local.sh` builds FEX, `msbridge.exe` and `below-notch` here. `ntdll.so` has no build script in this
-  project: apply `wine/*.patch` to MetalSharp's `source/wine` branch and build Wine from it.
+- **Prebuilt binaries.** `fex/bin/libarm64ecfex-aoe4.dll`, `wine/bin/*`, `mullion/bin/mullion.tar.xz`,
+  `steam-bridge/msbridge.exe`, `display/bin/below-notch` and `tests/exbench.exe` are unsigned local builds. `SHA256SUMS` detects damage, but it does not prove what they were built from. If you would
+  rather not trust them, `scripts/build-local.sh` builds FEX, `msbridge.exe` and `below-notch` here. The Wine files
+  have no build script in this project: apply `wine/*.patch` to MetalSharp's `source/wine` branch and build Wine from it. For
+  Mullion see `mullion/README.md`.
 - **`net-fix.sh` weakens a check.** Programs in this Wine prefix will no longer notice a revoked certificate. Encryption
   and normal certificate validation stay on, and macOS is not affected. Do not use this prefix for anything else.
 - **Wine is not a sandbox.** Windows programs in the prefix can read and write your files as you.
-- **`app-live` is modified.** Its FEX DLL, `ntdll.so` and audio driver are replaced, so that copy no longer matches MetalSharp's signed release. The
+- **`app-live` is modified.** Its FEX DLL, Mullion, `ntdll.so`, `wineserver` and audio driver are replaced, so that copy no longer matches MetalSharp's signed release. The
   untouched, verified copy stays in `app`.
 - **`extra.env` is run as shell code** at each launch. Only put your own settings in it.
 - **Never share `config.vdf` or its backups.** They can contain Steam login tokens.
@@ -260,12 +265,27 @@ route. The setup above does not use them.
 - `0001` + `0002`: thread-creation memory-lock stall (match load about 207 s to about 120 s).
 - `0004`: lock-free SIGILL instruction read (handler lock contention 13 % → 1 % of the main thread).
 
-## Wine fix (`wine/`)
+## Wine fixes (`wine/`)
 
-`setup.sh` puts our build of Wine's `ntdll.so` in `app-live` (`scripts/fix-wine.sh`; `--undo` restores the original).
+`setup.sh` puts our builds of Wine's `ntdll.so` and `wineserver` in `app-live` (`scripts/fix-wine.sh`; `--undo` restores the
+originals).
+
+**`wineserver`, new in v0.3.1.** A program with an idle timer kept itself and `wineserver` busy for nothing, about half a core
+each. Wine fixed it on December 14 (commit `7a89cb87c7`, by Piotr Caban), after the version MetalSharp 17.0 is based on. AoE IV
+has the problem all the time, even in the menu. First two minutes of the first campaign mission, medians:
+
+| | Before | After |
+|---|---|---|
+| `wineserver` | 42 to 43% of a core | 2% |
+| Game, all threads | 287 to 292% | 229% |
+
+The "after" session used a small change of ours in `ntdll.dll` that avoids the same overflow. With v0.3.1 as
+released, a session of a minute and a half: `wineserver` at 3%. FPS did not change, because the graphics chip is the limit on this Mac.
+
+**`ntdll.so`.**
 Returning to emulated code no longer needs a signal, which is slow on macOS, and the x86 flags PF, AF and DF are kept
-when a thread is suspended. `wine/bin/ntdll.so` is MetalSharp 17.0's Wine (branch `source/wine`, commit `dd674e6`) plus
-`wine/*.patch`.
+when a thread is suspended. Both files are
+MetalSharp 17.0's Wine (branch `source/wine`, commit `dd674e6`) plus `wine/*.patch`.
 
 - With this repository's FEX, 4 threads: 2.4 to 1.6 µs per exception. One thread does not change (0.54 and 0.53 µs).
 - With the smaller FEX change proposed to MetalSharp, a pause of about 4 s after the mission starts appeared in 3 of 3
@@ -274,12 +294,20 @@ when a thread is suspended. `wine/bin/ntdll.so` is MetalSharp 17.0's Wine (branc
   3.5 minutes of the first campaign mission averaged 43 FPS, worst 35.5, with no long pause. One online match of about
   40 minutes, with voice chat off, ran to the end: 33.6 FPS on average, about 39 at the start and 28 near the end.
 
-## Proposed to MetalSharp
+## Mullion (`mullion/`)
+
+`setup.sh` puts a newer Mullion in `app-live` (`scripts/fix-mullion.sh`; `--undo` restores the original). AoE IV asks twice per
+frame for the same smoothed copy of the picture, and our change skips the second. It gives about 1 FPS. The first start
+prepares the shaders again, so expect short stalls in the first minutes.
+
+## Proposed to MetalSharp and Mullion
 
 Age of Empires IV is the test case: it raises thousands of exceptions per second and keeps rewriting its own code. We
 loaded its first campaign mission more than 20 times to find which fixes it needs, and played five sessions with them.
 
-- Wine: [#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371)
+- Wine: [#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371) and
+  [#390](https://github.com/metalsharp/MetalSharp-Wine/pull/390)
+- Mullion: [dttdrv/mullion#809](https://github.com/dttdrv/mullion/pull/809)
 - FEX: [#373](https://github.com/metalsharp/MetalSharp-Wine/pull/373),
   [#374](https://github.com/metalsharp/MetalSharp-Wine/pull/374) and the plan in
   [#372](https://github.com/metalsharp/MetalSharp-Wine/issues/372)
@@ -312,7 +340,8 @@ The scripts, `msbridge` and the tests are under the [MIT licence](LICENSE). The 
 
 - FEX patches are based on [FEX](https://github.com/FEX-Emu/FEX) (MIT), MetalSharp's fork of it, and
   [ageofempires-android](https://github.com/tarikbc/ageofempires-android) by Tarik Caramanico (MIT).
-- The Wine `ntdll` patches are changes to Wine, under LGPL 2.1 or later.
+- The Wine patches are changes to Wine, under LGPL 2.1 or later. The timer fix is by Piotr Caban.
+- [Mullion](https://github.com/dttdrv/mullion) is under LGPL 2.1 or later and includes DXMT and LLVM code.
 - [MetalSharp-Wine](https://github.com/metalsharp/MetalSharp-Wine) is downloaded by `setup.sh`, not included here.
 
 Their licence texts are in `LICENSES/`.
