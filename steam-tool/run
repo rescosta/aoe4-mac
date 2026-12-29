@@ -81,7 +81,13 @@ case "$exe" in steam2ea://*)
   # The EA app gives the game 15 s to answer. When both start together the game can be late: the EA app then quits and the
   # game waits minutes for it. So start the EA app first, hidden, and go on when it is signed in (or needs the user).
   signed_in() { LC_ALL=C grep -a 'state changed: .* -> authenticated' "$ealog" 2>/dev/null | tail -1 | sed -E 's/^[^[]*\[([0-9T:-]+).*/\1/'; }
-  start_ea() { local begin n=0; begin="$(date -u +%FT%T)"
+  start_ea() { local begin n=0 ini known=; begin="$(date -u +%FT%T)"
+    # The EA overlay (friends, chat) can crash a game: off, as in its Settings > Application. EA_OVERLAY=1 leaves it alone.
+    for ini in "$WINEPREFIX"/drive_c/users/*/"AppData/Local/Electronic Arts/EA Desktop"/user_*.ini; do
+      [ -f "$ini" ] && known=1 || continue
+      [ "${EA_OVERLAY:-0}" = 1 ] || LC_ALL=C grep -aqi '^user\.igoenabled=' "$ini" || printf 'user.igoenabled=0\r\n' >> "$ini"
+    done
+    [ -n "$known" ] || return 0   # nobody signed in yet: the launcher shows the EA window for that
     "$WINE" "${exe%\\*}\\EADesktop.exe" -silent >> "$log" 2>&1 &
     while [[ "$(signed_in)" < "$begin" ]] && [ $n -lt 40 ]; do sleep 1; n=$((n+1)); done; sleep 2; echo "EA app ready after $n s" >> "$log"; }
   [ "$verb" = waitforexitandrun ] && start_ea
