@@ -174,6 +174,7 @@ a trap costs 0.77 µs, and the self-modifying code is cached instead of recompil
 | 0005 | ordinary code in the same memory as rewritten code is compiled whole again (it was very slow) |
 | 0006 | DLLs opened as plain data are no longer read as if they were loaded |
 | 0007 | fixes from a code review: code that rewrites itself, reused translations, registers read by other threads, freed memory |
+| 0008 | A swap (`xchg`) that crosses 16 bytes no longer goes through an exception: about 8 ns instead of 4.5 to 4.9 µs (`tests/split_xchg.c`). Unravel Two does it more than 30,000 times a second while it loads: 40 s from the start of the game to the menu, 155 to 163 s before |
 
 Patches 0006 and 0007 fix defects of this fork, not of MetalSharp. AoE IV never showed them. We found them by starting
 another game, It Takes Two, which closed after 6 seconds, and by reviewing the code. `tests/map_data.c` and
