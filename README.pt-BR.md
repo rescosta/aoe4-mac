@@ -116,8 +116,8 @@ campanha, medianas:
 | `wineserver` | 42 a 43% de um núcleo | 2% |
 | Jogo, todas as tarefas | 287 a 292% | 229% |
 
-A partida "depois" usou uma pequena mudança nossa no `ntdll.dll`, que evita o mesmo estouro. Uma partida seguinte teve as duas
-mudanças: o `wineserver` ficou em 3%. O FPS não mudou, porque neste Mac o limite é a placa de vídeo.
+A partida "depois" usou uma pequena mudança nossa no `ntdll.dll`, que evita o mesmo estouro. Com a v0.3.1 como
+foi publicada, numa partida de um minuto e meio, o `wineserver` ficou em 3%. O FPS não mudou, porque neste Mac o limite é a placa de vídeo.
 
 **`ntdll.so`.** A volta ao código emulado não precisa mais de um sinal do macOS, que é lento, e três indicadores do
 processador (PF, AF e DF) são mantidos quando uma tarefa é pausada.
