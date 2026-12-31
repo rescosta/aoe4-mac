@@ -52,7 +52,7 @@ vez pelo Bridgeplay**. Não tem problema se o jogo falhar ali: essa primeira abe
 **Pelo Terminal**
 
 ```bash
-git clone https://github.com/rescosta/aoe4-mac.git && cd aoe4-mac
+git clone https://github.com/rescosta/bring-to-mac.git && cd bring-to-mac
 ./setup.sh 1466860                  # o número do jogo na Steam; pode rodar de novo sem problema
 ./steam-tool/map-game.sh 1466860    # fecha e reabre a Steam; com "undo" no fim, volta ao Bridgeplay
 ```

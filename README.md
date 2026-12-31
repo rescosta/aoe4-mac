@@ -51,7 +51,7 @@ You need an Apple Silicon Mac with macOS 27, [Steam for Mac](https://store.steam
 **From the Terminal**
 
 ```bash
-git clone https://github.com/rescosta/aoe4-mac.git && cd aoe4-mac
+git clone https://github.com/rescosta/bring-to-mac.git && cd bring-to-mac
 ./setup.sh 1466860                  # the game's Steam app id; safe to run again
 ./steam-tool/map-game.sh 1466860    # quits and reopens Steam; add "undo" to go back to Bridgeplay
 ```
