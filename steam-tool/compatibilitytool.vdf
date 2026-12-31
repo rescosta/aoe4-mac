@@ -5,7 +5,7 @@
     "bridgeplay-proton-metalsharp-fex"
     {
       "install_path" "."
-      "display_name" "MetalSharp ARM64 + FEX (AoE IV patched)"
+      "display_name" "Bring to Mac (MetalSharp ARM64)"
       "from_oslist" "windows"
       "to_oslist" "macos"
     }

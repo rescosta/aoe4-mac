@@ -1,17 +1,31 @@
 #!/bin/bash
 # usage: prefix.sh <appid>   (setup.sh runs it) Makes or refreshes the Wine prefix of one game in games/<appid>.game.
 set -eu
-K="$(cd "$(dirname "$0")/.." && pwd)"; M="$HOME/wine-patch/ms17"; OLD="$HOME/wine-patch/metalsharp"
+K="$(cd "$(dirname "$0")/.." && pwd)"; M="$HOME/wine-patch/ms18"; OLD="$HOME/wine-patch/ms17"; STEAM="$HOME/Library/Application Support/Steam"
 ID="$1"; . "$K/games/$ID.game"; P="$M/${PREFIX:-prefixes/$ID}"
-OUT="$M/out"; MSBRIDGE="$K/steam-bridge/msbridge.exe"; [ -f "$OUT/msbridge.exe" ] && MSBRIDGE="$OUT/msbridge.exe"
 A="$M/app-live/MetalSharp-Wine.app/Contents"; WINE="$A/MacOS/wine"; export WINEPREFIX="$P" WINEDEBUG=-all
+trap '"$A/MacOS/wineserver" -k 2>/dev/null || true' EXIT   # also after a failure: setup.sh refuses to run while Wine does
+# The game can be in any Steam library; Bridgeplay's prefix is in the same one.
+GAMEDIR="$STEAM/steamapps/common/$FOLDER"
+while IFS= read -r lib; do [ -d "$lib/steamapps/common/$FOLDER" ] && GAMEDIR="$lib/steamapps/common/$FOLDER"; done \
+  < <(sed -nE 's/^[[:space:]]*"path"[[:space:]]+"(.*)"/\1/p' "$STEAM/steamapps/libraryfolders.vdf" 2>/dev/null)
+BRIDGE="${GAMEDIR%/common/*}/compatdata/$ID/pfx"
 
-/bin/bash "$K/scripts/check-prefix.sh" "$ID" "$P" "$HOME/Library/Application Support/Steam/steamapps/compatdata/$ID/pfx"
+/bin/bash "$K/scripts/check-prefix.sh" "$ID" "$P" "$BRIDGE"
 if [ ! -d "$P/drive_c" ]; then
-  mkdir -p "$(dirname "$P")"
-  if [ "$ID" = 1466860 ] && [ -d "$OLD/pfx/drive_c" ]; then
-    echo "copying the settings and saves of the MetalSharp 5.0 setup"
-    rm -rf "$P.new"; cp -c -R "$OLD/pfx" "$P.new"; mv "$P.new" "$P"; "$WINE" wineboot -u
+  mkdir -p "$(dirname "$P")" "$M/games"
+  env="games/$ID.env"
+  if [ "$ID" = 1466860 ]; then
+    env=extra.env; five="$HOME/wine-patch/metalsharp"   # MetalSharp 5.0: the first version, or chosen with use-ms5
+    if [ -d "$five/pfx/drive_c" ] && { [ ! -d "$OLD/pfx/drive_c" ] || [ -f "$five/use-ms5" ]; }; then OLD="$five"; fi
+  fi
+  from="$OLD/${PREFIX:-prefixes/$ID}"
+  if [ -d "$from/drive_c" ]; then
+    echo "copying the settings and saves of $from, which stays as it is"
+    # Without the settings of the old FEX and the old folder of prepared graphics.
+    if [ -f "$OLD/$env" ] && [ ! -f "$M/$env" ]; then grep -vE 'FEX_EXP_|MULLION_SHADER_CACHE_PATH' "$OLD/$env" > "$M/$env" || true; fi
+    [ "$ID" != 1466860 ] || cp -pn "$OLD"/voice-chat-off.* "$M/" 2>/dev/null || true   # voice chat was already turned off once
+    rm -rf "$P.new"; cp -c -R "$from" "$P.new"; mv "$P.new" "$P"; "$WINE" wineboot -u
   else
     "$WINE" wineboot -i
   fi
@@ -24,8 +38,9 @@ if [ -L "$DOCS" ]; then rm "$DOCS"; mkdir -p "$DOCS"; fi
 # Steam Cloud only knows the prefix in compatdata. Link the game's save folder to it, so the progress is the same here
 # and in Bridgeplay. A copy of the saves is kept the first time.
 if [ -n "${SAVES:-}" ]; then
-  mine="$U/$SAVES"; cloud="$HOME/Library/Application Support/Steam/steamapps/compatdata/$ID/pfx/drive_c/users/steamuser/$SAVES"
-  if [ -L "$mine" ]; then :
+  mine="$U/$SAVES"; cloud="$BRIDGE/drive_c/users/steamuser/$SAVES"
+  if [ -L "$mine" ]; then
+    [ "$(readlink "$mine")" = "$cloud" ] || echo "warning: the saves are in $(readlink "$mine"), not in the Steam library the game is in now"
   elif [ -e "$mine" ]; then echo "$mine is a real folder: move it away and run again"; exit 1
   else
     [ -d "$cloud" ] || { echo "open $NAME once from Steam through Bridgeplay first: its save folder is not there yet"; exit 1; }
@@ -41,7 +56,7 @@ echo "-- Windows Steam client files for MetalSharp's native Steam bridge (no log
 NS="$P/drive_c/WineForge/NativeSteam"; mkdir -p "$NS"
 if [ ! -f "$NS/steamclient64.dll" ] || [ ! -f "$NS/steamclient.dll" ]; then
   found=""
-  for d in "${STEAMCLIENT_DIR:-}" "$M/pfx/drive_c/WineForge/NativeSteam" "$M/prefixes/"*"/drive_c/WineForge/NativeSteam" \
+  for d in "${STEAMCLIENT_DIR:-}" "$M/pfx/drive_c/WineForge/NativeSteam" "$M/prefixes/"*"/drive_c/WineForge/NativeSteam" "$OLD/pfx/drive_c/WineForge/NativeSteam" \
       "$HOME/Library/Application Support/CrossOver/Bottles/"*"/drive_c/Program Files (x86)/Steam"; do
     [ -n "$d" ] && [ -f "$d/steamclient64.dll" ] && [ -f "$d/steamclient.dll" ] && { found="$d"; break; }
   done
@@ -52,16 +67,10 @@ if [ ! -f "$NS/steamclient64.dll" ] || [ ! -f "$NS/steamclient.dll" ]; then
     "$K/scripts/fetch-steamclient.sh" "$NS"
   fi
 fi
-cp "$MSBRIDGE" "$P/drive_c/WineForge/msbridge.exe"
+cp "$K/steam-bridge/msbridge.exe" "$P/drive_c/WineForge/msbridge.exe"
 # Retina: Windows programs see the display's real pixels. Only set once, so your own choice stays (README, "Retina").
 if ! "$WINE" reg query 'HKCU\Software\Wine\Mac Driver' /v RetinaMode >/dev/null 2>&1; then
   "$WINE" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /d "${AOE4_RETINA:-y}" /f
 fi
 # What the game itself needs in the prefix (registry keys, its shop's app...), from its recipe. GAMEDIR is its folder in Steam.
-if declare -F prepare >/dev/null; then
-  GAMEDIR="$HOME/Library/Application Support/Steam/steamapps/common/$FOLDER"
-  while IFS= read -r lib; do [ -d "$lib/steamapps/common/$FOLDER" ] && GAMEDIR="$lib/steamapps/common/$FOLDER"; done \
-    < <(sed -nE 's/^[[:space:]]*"path"[[:space:]]+"(.*)"/\1/p' "$HOME/Library/Application Support/Steam/steamapps/libraryfolders.vdf" 2>/dev/null)
-  prepare
-fi
-"$A/MacOS/wineserver" -k 2>/dev/null || true
+if declare -F prepare >/dev/null; then prepare; fi

@@ -1,15 +1,12 @@
 #!/bin/bash
-# MetalSharp FEX (ARM64) compatibility tool for Bridgeplay / Steam for Mac.
-# Runs a Windows game with MetalSharp-Wine 17.0 (native ARM64 Wine) and a FEX build carrying the
-# ageofempires-android patches (traps, self-modifying code, syscall registers), instead of x86 Wine under Rosetta.
-# The game talks to this Mac Steam through MetalSharp's native Steam bridge (lsteamclient + steamclient.dylib).
-# Prefix: ~/wine-patch/ms17/pfx for AoE IV, ~/wine-patch/ms17/prefixes/<appid> for the others. An earlier MetalSharp 5.0 setup in ~/wine-patch/metalsharp still works:
-# create the file ~/wine-patch/metalsharp/use-ms5 to use it, delete the file to come back.
+# MetalSharp (ARM64) compatibility tool for Bridgeplay / Steam for Mac.
+# Runs a Windows game with MetalSharp-Wine 18.0 (native ARM64 Wine, FEX for x86 code, Mullion for Direct3D) instead of
+# x86 Wine under Rosetta. The game talks to this Mac Steam through MetalSharp's native Steam bridge.
+# Prefix: ~/wine-patch/ms18/pfx for AoE IV, ~/wine-patch/ms18/prefixes/<appid> for the others.
 # Steam calls: run <verb> <command...>; verbs: waitforexitandrun, run, getcompatpath, getnativepath.
-M="$HOME/wine-patch/ms17"
-[ -f "$HOME/wine-patch/metalsharp/use-ms5" ] && M="$HOME/wine-patch/metalsharp"
+M="$HOME/wine-patch/ms18"
 APP="$M/app-live/MetalSharp-Wine.app"
-ID="${SteamAppId:-0}"; GAME="$HOME/wine-patch/ms17/games/$ID.game"   # the recipe, from games/ in the project
+ID="${SteamAppId:-0}"; GAME="$M/games/$ID.game"   # the recipe, from games/ in the project
 WINE="$APP/Contents/MacOS/wine"
 log="${STEAM_COMPAT_DATA_PATH:-$M}/metalsharp-run.log"
 verb="$1"; shift
@@ -50,14 +47,10 @@ PREFIX=; EXE=; watcher=; NAME="app $ID"
 [ -f "$GAME" ] && . "$GAME"
 [ "$ID" = 1466860 ] && PREFIX=pfx            # also without a recipe, as in earlier versions
 export WINEPREFIX="$M/${PREFIX:-prefixes/$ID}"
-# Optional variables (NAME=value lines), e.g. FEX_* or MULLION_* settings under test: extra.env is AoE IV's file,
+export MULLION_SHADER_CACHE_PATH="$M/shader-cache-$ID"; mkdir -p "$MULLION_SHADER_CACHE_PATH"
+# Optional variables (NAME=value lines), e.g. MTL_HUD_* or MULLION_* settings: extra.env is AoE IV's file,
 # games/<appid>.env another game's. The defaults come first, so the file wins.
-extra="$M/extra.env"
-if [ "$ID" != 1466860 ]; then
-  extra="$M/games/$ID.env"
-  export FEX_EXP_SKIP_CALLRET_RESET=1 FEX_EXP_FASTRAISE=0 MULLION_SHADER_CACHE_PATH="$M/shader-cache-$ID"
-  mkdir -p "$MULLION_SHADER_CACHE_PATH"
-fi
+extra="$M/games/$ID.env"; [ "$ID" = 1466860 ] && extra="$M/extra.env"
 [ -f "$extra" ] && { set -a; . "$extra"; set +a; echo "$(basename "$extra"): $(grep -v '^#' "$extra" | tr '\n' ' ')" >> "$log"; }
 
 [ -x "$WINE" ] || { echo "MetalSharp app missing: $APP" >> "$log"; exit 1; }

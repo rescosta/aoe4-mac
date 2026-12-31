@@ -17,7 +17,7 @@ struct Check: Identifiable {
 }
 
 struct Game: Identifiable {
-    enum State { case missing, off, on }
+    enum State { case missing, off, on, old }
     let id: String, name: String, played: Bool, tested: String
     let state: State
 }
@@ -53,9 +53,11 @@ func recipes() -> [Game] {
             return raw.hasPrefix("\"") ? String(raw.dropFirst().prefix { $0 != "\"" }) : String(raw.prefix { $0 != " " })
         }
         let id = file.deletingPathExtension().lastPathComponent
+        let prefix = value("PREFIX").isEmpty ? "prefixes/" + id : value("PREFIX")
+        let ready = fm.fileExists(atPath: NSHomeDirectory() + "/wine-patch/ms18/" + prefix + "/drive_c/WineForge/msbridge.exe")
         let here = libraries.contains { fm.fileExists(atPath: $0 + "/steamapps/common/" + value("FOLDER")) }
         return Game(id: id, name: value("NAME"), played: value("STATUS") == "played", tested: t(value("TESTED_PT"), value("TESTED")),
-                    state: !here ? .missing : on.contains(id) ? .on : .off)
+                    state: !here ? .missing : !on.contains(id) ? .off : ready ? .on : .old)
     }.sorted { $0.name < $1.name }
 }
 
@@ -66,7 +68,7 @@ func systemChecks() -> [Check] {
     let os = ProcessInfo.processInfo.operatingSystemVersion
     let tools = (try? fm.contentsOfDirectory(atPath: steam + "/compatibilitytools.d")) ?? []
     let bridge = tools.contains { $0.hasPrefix("bridgeplay-proton-winecx") }
-    let installed = fm.fileExists(atPath: home + "/wine-patch/ms17/app-live/MetalSharp-Wine.app")
+    let installed = fm.fileExists(atPath: home + "/wine-patch/ms18/app-live/MetalSharp-Wine.app")
     let free = (try? URL(fileURLWithPath: home).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
         .volumeAvailableCapacityForImportantUsage ?? 0
     return [
@@ -138,8 +140,8 @@ struct GameRow: View {
             switch game.state {
             case .missing: Link(t("Instalar na Steam", "Install in Steam"), destination: URL(string: "steam://install/" + game.id)!)
             case .off: Button(t("Ligar", "Turn on")) { runner.turnOn(game) }.buttonStyle(.borderedProminent).disabled(runner.running || !runner.ready)
-            case .on:
-                Text(t("Ligado", "On")).foregroundStyle(.green)
+            case .on, .old:
+                Text(game.state == .on ? t("Ligado", "On") : t("Falta atualizar", "Needs the update")).foregroundStyle(game.state == .on ? .green : .orange)
                 Button(t("Atualizar", "Update")) { runner.turnOn(game) }.disabled(runner.running || !runner.ready)
                 Button(t("Voltar ao Bridgeplay", "Back to Bridgeplay")) { runner.turnOff(game) }.disabled(runner.running)
             }
@@ -169,13 +171,13 @@ struct ContentView: View {
             }
             ForEach(runner.games) { game in GameRow(game: game, runner: runner) }
             HStack {
-                Text(t("Na primeira vez baixa cerca de 1,7 GB. A Steam fecha e reabre no final. Saia do jogo antes.",
-                       "The first time downloads about 1.7 GB. Steam quits and reopens at the end. Quit the game first."))
+                Text(t("Na primeira vez baixa cerca de 1,6 GB. A Steam fecha e reabre no final. Saia do jogo antes.",
+                       "The first time downloads about 1.6 GB. Steam quits and reopens at the end. Quit the game first."))
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button(t("Verificar de novo", "Check again")) { runner.refresh() }.disabled(runner.running)
             }
-            if runner.running { ProgressView(value: Double(runner.step), total: 8) }
+            if runner.running { ProgressView(value: Double(runner.step), total: 6) }
             if let ok = runner.result {
                 Text(ok ? t("Pronto! Clique em Jogar na Steam.", "Done! Press Play in Steam.")
                         : t("Não terminou. Veja o motivo no registro abaixo.", "Not finished. See the reason in the log below."))

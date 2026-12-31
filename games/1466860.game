@@ -3,8 +3,8 @@ NAME="Age of Empires IV"
 FOLDER="Age of Empires IV"
 EXE="RelicCardinal.exe"
 STATUS=played
-TESTED="M2 Pro, macOS 27.2.1: campaign and online matches up to 67 minutes"
-TESTED_PT="M2 Pro, macOS 27.2.1: campanha e partidas online de até 67 minutos"
+TESTED="M2 Pro, macOS 27.2.1: campaign; online matches up to 67 minutes with the earlier version, not yet with this one"
+TESTED_PT="M2 Pro, macOS 27.2.1: campanha; online até 67 minutos com a versão anterior, ainda não com esta"
 PREFIX=pfx
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-wbemprox=d}"   # skips the WMI "Free RAM Check" stall
 

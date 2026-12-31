@@ -1,0 +1,857 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rescosta <40706333+rescosta@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 16:45:40 -0300
+Subject: [PATCH] d3d12: a resolve that repeats the one before is not encoded
+
+a game may resolve a multisampled target again into the same texture for a pass that only reads it. Age of Empires IV
+resolves its whole 4x HDR scene twice a frame, with only a depth pass and a copy between, and each took 0.6 ms at
+2117x1323 on an M2 Pro.
+
+the queue now looks through the lists of a submission before it encodes them, and leaves out a resolve of the view
+the one before resolved into the same view where nothing between may have written either texture. clears, draws,
+resolves and copies name the textures they write. shaders and aliases do not, so a barrier that lets them write counts
+as a write. so does whatever the queue cannot tell, and a resolve that predication may have skipped is not relied on.
+sparse, shared and simultaneous-access textures are always resolved.
+
+the profile no longer lists a pass that was not encoded.
+---
+ src/d3d12/d3d12_command_allocator.hpp      |   5 +
+ src/d3d12/d3d12_command_list.cpp           |  21 +-
+ src/d3d12/d3d12_command_queue.cpp          | 124 ++++++-
+ src/mullion/mullion_pass.hpp               |   5 +
+ tests/breaks/d3d12_resolve_repeats.2.patch |  12 +
+ tests/breaks/d3d12_resolve_repeats.3.patch |  12 +
+ tests/breaks/d3d12_resolve_repeats.4.patch |  12 +
+ tests/breaks/d3d12_resolve_repeats.5.patch |  11 +
+ tests/breaks/d3d12_resolve_repeats.6.patch |  12 +
+ tests/breaks/d3d12_resolve_repeats.7.patch |  11 +
+ tests/breaks/d3d12_resolve_repeats.patch   |  12 +
+ tests/d3d12/d3d12_resolve_repeats.cpp      | 378 +++++++++++++++++++++
+ tests/d3d12/meson.build                    |   2 +-
+ 13 files changed, 605 insertions(+), 12 deletions(-)
+ create mode 100644 tests/breaks/d3d12_resolve_repeats.2.patch
+ create mode 100644 tests/breaks/d3d12_resolve_repeats.3.patch
+ create mode 100644 tests/breaks/d3d12_resolve_repeats.4.patch
+ create mode 100644 tests/breaks/d3d12_resolve_repeats.5.patch
+ create mode 100644 tests/breaks/d3d12_resolve_repeats.6.patch
+ create mode 100644 tests/breaks/d3d12_resolve_repeats.7.patch
+ create mode 100644 tests/breaks/d3d12_resolve_repeats.patch
+ create mode 100644 tests/d3d12/d3d12_resolve_repeats.cpp
+
+diff --git a/src/d3d12/d3d12_command_allocator.hpp b/src/d3d12/d3d12_command_allocator.hpp
+index fa3ef525..afa97bcc 100644
+--- a/src/d3d12/d3d12_command_allocator.hpp
++++ b/src/d3d12/d3d12_command_allocator.hpp
+@@ -235,6 +235,8 @@ class MTLD3D12CommandAllocatorImpl : public MTLD3D12Pageable<MTLD3D12CommandAllo
+   EncoderData *encoder_current;
+   // the open render pass that a Settle follows once it ends (SettleAround)
+   EncoderData *settle_after_ = nullptr;
++  // of the list so far (EncoderData::unnamed_writes)
++  uint32_t unnamed_writes = 0;
+   size_t encoder_count_;
+ public:
+   // the recording list's open events, which the passes it begins carry
+@@ -405,6 +407,7 @@ public:
+     encoder_last->overlap = PassOverlap::Independent;
+     large_icbs_.clear();
+     settle_after_ = nullptr;
++    unnamed_writes = 0;
+     so_scratch_size_ = 0;
+     event = nullptr;
+     return S_OK;
+@@ -445,6 +448,7 @@ public:
+     auto p = new (AllocateCPUHeap(sizeof(EncoderData), alignof(EncoderData))) EncoderData();
+     p->type = type;
+     p->id = ++passes_;
++    p->unnamed_writes = unnamed_writes;
+     p->event_path = event;
+     encoder_last->next = p;
+     encoder_last = p;
+@@ -456,6 +460,7 @@ public:
+   AllocatePass() {
+     auto p = (new (AllocateCPUHeap(sizeof(T), alignof(T))) T());
+     p->id = ++passes_;
++    p->unnamed_writes = unnamed_writes;
+     p->event_path = event;
+     encoder_current = p;
+     return p;
+diff --git a/src/d3d12/d3d12_command_list.cpp b/src/d3d12/d3d12_command_list.cpp
+index 2d44e6b2..ce67c96f 100644
+--- a/src/d3d12/d3d12_command_list.cpp
++++ b/src/d3d12/d3d12_command_list.cpp
+@@ -3650,6 +3650,13 @@ public:
+       scope = pixel_only ? Scope::Pixels : Scope::All;
+     }
+     WriteMarkers();
++    allocator_->unnamed_writes += std::ranges::any_of(std::span(barriers, Count), [](auto &barrier) {
++      auto texture = [&] { return static_cast<MTLD3D12Resource *>(barrier.Transition.pResource)->texture.ptr(); };
++      return barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING ||
++             (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && barrier.Transition.pResource &&
++              (barrier.Transition.StateAfter & D3D12_RESOURCE_STATE_UNORDERED_ACCESS) && texture() &&
++              (texture()->usage() & WMTTextureUsageRenderTarget));
++    });
+     if (scope != Scope::None)
+       OrderingPoint(scope >= Scope::All);
+     barrier_serial_++;
+@@ -5343,6 +5350,14 @@ public:
+       resolve->type = EncoderType::Resolve;
+       resolve->src = source;
+       resolve->dst = destination;
++      // a shared texture may be open as another resource too, whose writes name that one
++      auto alone = [](MTLD3D12Resource *resource) {
++        D3D12_HEAP_FLAGS heap = D3D12_HEAP_FLAG_NONE;
++        return !resource->texture->isSparse() &&
++               !(resource->GetDesc().Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS) &&
++               SUCCEEDED(resource->GetHeapProperties(nullptr, &heap)) && !(heap & D3D12_HEAP_FLAG_SHARED);
++      };
++      resolve->repeatable = alone(src) && alone(dst);
+       allocator_->InvalidateCurrentPass();
+       return;
+     }
+@@ -6583,11 +6598,15 @@ public:
+     // Resource Aliasing), after which another may take the addresses. once a reserved buffer exists, an access from
+     // NO_ACCESS, which makes a resource the one that uses the memory, is ordered as ResourceBarrier orders an ALIASING
+     // barrier; the access to NO_ACCESS before it needs nothing of its own, as that orders all the work before it
+-    bool aliasing = false, activates = false;
++    bool aliasing = false, activates = false, unordered = false;
+     EachBarrier(groups, [&](const PlainBarrier &barrier) {
+       aliasing |= barrier.aliases();
+       activates |= barrier.before == D3D12_BARRIER_ACCESS_NO_ACCESS;
++      unordered |= (!barrier.resource || static_cast<MTLD3D12Resource *>(barrier.resource)->texture.ptr()) &&
++                   (barrier.after == D3D12_BARRIER_ACCESS_COMMON ||
++                    (barrier.after & D3D12_BARRIER_ACCESS_UNORDERED_ACCESS));
+     });
++    allocator_->unnamed_writes += aliasing || unordered;
+     if (aliasing)
+       clear_joinable_ = false, va_found_ = nullptr;
+     if (activates && (device_->HasSparseBuffers() || device_->ImportedAliases())) {
+diff --git a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
+index ba1b4d47..8ced3f75 100644
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -184,13 +184,14 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
+ 
+   // whether a pass's encoder surely does something: a fence update in one that Metal may leave out would leave the
+   // fence's last update the older one, which a later pass would then wait for instead
+-  static bool
+-  Encodes(const EncoderData *pass) {
++  bool
++  Encodes(const EncoderData *pass) const {
+     switch (pass->type) {
+     case EncoderType::Clear:
+     case EncoderType::Render:
+-    case EncoderType::Resolve:
+       return true;
++    case EncoderType::Resolve:
++      return !Repeats(pass);
+     case EncoderType::Blit:
+       return pass->stamps || static_cast<const BlitEncoderData *>(pass)->cmd_head.next.ptr;
+     case EncoderType::Compute:
+@@ -318,6 +319,100 @@ class MTLD3D12CommandQueueImpl : public MTLD3D12Pageable<MTLD3D12CommandQueue, I
+     }
+   };
+   using RecordedLists = small_vector<RecordedList, 1>;
++
++  // the resolves of the lists being encoded that write what their destination holds already
++  std::vector<const EncoderData *> repeats_;
++
++  bool
++  Repeats(const EncoderData *pass) const {
++    return pass->type == EncoderType::Resolve && std::ranges::find(repeats_, pass) != repeats_.end();
++  }
++
++  // finds the resolves that repeat the one before: of the same view into the same view, with nothing between that may
++  // have written either texture. a game may resolve its scene again for a pass that only reads it (Age of Empires IV:
++  // a whole 4x HDR target a frame). what the queue cannot tell counts as a write, and so does a barrier for writes no
++  // pass names (EncoderData::unnamed_writes)
++  void
++  FindRepeats(const RecordedLists &recorded) {
++    repeats_.clear();
++    const ResolveEncoderData *last = nullptr;
++    // a list may be here more than once, and its resolve repeat only one time of them
++    std::vector<const EncoderData *> needed;
++    auto writes = [&](const TextureViewRef &view) {
++      if (last && view && (view->allocation == last->src->allocation || view->allocation == last->dst->allocation))
++        last = nullptr;
++    };
++    auto copies_to = [&](obj_handle_t texture) {
++      if (last &&
++          (texture == last->src->allocation->texture().handle || texture == last->dst->allocation->texture().handle))
++        last = nullptr;
++    };
++    for (auto &list : recorded) {
++      uint32_t unnamed_writes = 0;
++      // where a predicated region ends, whose resolves may not have run
++      const EncoderData *end = nullptr;
++      for (auto pass = list.entry; pass; pass = pass->next) {
++        if (std::exchange(unnamed_writes, pass->unnamed_writes) != pass->unnamed_writes || pass == end)
++          last = nullptr;
++        switch (pass->type) {
++        case EncoderType::Null:
++        case EncoderType::Settle:
++        case EncoderType::Compute:
++        case EncoderType::ComputeParts:
++        case EncoderType::ResolveTimestamps:
++          break;
++        case EncoderType::Clear:
++        case EncoderType::Render: {
++          auto render = static_cast<const RenderEncoderData *>(pass);
++          for (auto &color : render->colors)
++            writes(color.attachment), writes(color.resolve_attachment);
++          break;
++        }
++        case EncoderType::Blit:
++          for (auto cmd = (const wmtcmd_base *)&static_cast<const BlitEncoderData *>(pass)->cmd_head; cmd && last;
++               cmd = (const wmtcmd_base *)cmd->next.ptr)
++            switch (WMTBlitCommandType(cmd->type)) {
++            case WMTBlitCommandCopyFromBufferToTexture:
++              copies_to(((const wmtcmd_blit_copy_from_buffer_to_texture *)cmd)->dst);
++              break;
++            case WMTBlitCommandCopyFromTextureToTexture:
++              copies_to(((const wmtcmd_blit_copy_from_texture_to_texture *)cmd)->dst);
++              break;
++            case WMTBlitCommandNop:
++            case WMTBlitCommandCopyFromBufferToBuffer:
++            case WMTBlitCommandCopyFromTextureToBuffer:
++            case WMTBlitCommandWaitForFence:
++            case WMTBlitCommandUpdateFence:
++            case WMTBlitCommandFillBuffer:
++              break;
++            default:
++              last = nullptr;
++            }
++          break;
++        case EncoderType::Resolve: {
++          auto resolve = static_cast<const ResolveEncoderData *>(pass);
++          if (last && !pass->stamps && last->src->allocation == resolve->src->allocation &&
++              last->dst->allocation == resolve->dst->allocation && last->src->key == resolve->src->key &&
++              last->dst->key == resolve->dst->key)
++            repeats_.push_back(pass);
++          else {
++            last = resolve->repeatable ? resolve : nullptr;
++            needed.push_back(pass);
++          }
++          break;
++        }
++        case EncoderType::Predicate:
++          end = static_cast<const PredicateEncoderData *>(pass)->end;
++          last = nullptr;
++          break;
++        default:
++          last = nullptr;
++        }
++      }
++    }
++    std::erase_if(repeats_, [&](auto pass) { return std::ranges::find(needed, pass) != needed.end(); });
++  }
++
+   struct Execute {
+     RecordedLists lists;
+     uint64_t targets;
+@@ -1872,6 +1967,7 @@ public:
+     // "calling ExecuteCommandLists twice in succession ... guarantees that the first workload (A) finishes before the
+     // second workload (B)": the call's first pass waits for all before it
+     order_next_ = true;
++    FindRepeats(recorded);
+     auto scope = StartCommitting();
+     // the lists' allocators stay, and count the lists as pending, until the last command buffer of theirs completes
+     struct Keeps {
+@@ -2028,11 +2124,11 @@ public:
+         std::string event;
+         if (diag::events && !open.encoder.handle)
+           scope.inflight->groups.Enter(cmdbuf, event = queue_events_ + (current->event_path ? current->event_path : ""));
+-        if (profile_ &&
++        if (profile_ && !Repeats(current) &&
+             (current->type == EncoderType::Clear || current->type == EncoderType::Render ||
+              current->type == EncoderType::Blit || current->type == EncoderType::Compute ||
+-             current->type == EncoderType::ComputeParts ||
+-             current->type == EncoderType::Resolve || current->type == EncoderType::AccelerationStructure)) {
++             current->type == EncoderType::ComputeParts || current->type == EncoderType::Resolve ||
++             current->type == EncoderType::AccelerationStructure)) {
+           auto &buffer = profile_->buffers[inflight_cmdbuf_seq_.load() % kCommandQueueSize];
+           if (!scope.inflight->samples && buffer.passes.empty())
+             scope.inflight->samples = pool.Take(device_->GetMTLDevice(), false, Metal4);
+@@ -2081,6 +2177,8 @@ public:
+         case EncoderType::Compute:
+         case EncoderType::ComputeParts:
+         case EncoderType::Resolve:
++          if (Repeats(current))
++            break;
+           if (!EncodePass(
+                   cmdbuf, current, attachment, sparse_mappings, *scope.inflight, records, sync, open,
+                   unresolved_.empty() ? following : std::span<const ListJoin>{}
+@@ -2756,7 +2854,10 @@ public:
+       for (auto i = bounds[k]; i < bounds[k + 1]; i++)
+         if (passes[i].data->type == EncoderType::Settle)
+           carried[k + 1] = carried[k + 1] || mapped;
+-        else if (passes[i].data->type != EncoderType::Null && passes[i].data->type != EncoderType::ResolveTimestamps)
++        else if (
++            passes[i].data->type != EncoderType::Null && passes[i].data->type != EncoderType::ResolveTimestamps &&
++            !Repeats(passes[i].data)
++        )
+           carried[k + 1] = false;
+     }
+     // a part's command buffer is the slot's after the one before, which commits it next
+@@ -2790,9 +2891,12 @@ public:
+           Sample(inflight, pass, attachment);
+         if (pass->type == EncoderType::ResolveTimestamps)
+           ReadBack(inflight, static_cast<const ResolveTimestampsData *>(pass));
+-        else if (!EncodePass(
+-                     inflight.cmdbuf, pass, attachment, sparse_mappings, inflight, nullptr, syncs[i], render, following
+-                 ))
++        else if (
++            !Repeats(pass) && !EncodePass(
++                                  inflight.cmdbuf, pass, attachment, sparse_mappings, inflight, nullptr, syncs[i],
++                                  render, following
++                              )
++        )
+           lost = true;
+       }
+     };
+diff --git a/src/mullion/mullion_pass.hpp b/src/mullion/mullion_pass.hpp
+index 6f04288d..daee7ddc 100644
+--- a/src/mullion/mullion_pass.hpp
++++ b/src/mullion/mullion_pass.hpp
+@@ -93,6 +93,9 @@ struct EncoderData {
+   // fragments wait for that group, and its vertices for the one before ("a GPU can run the vertex stage of a pass
+   // while the fragment stage waits until another pass updates a fence", MTLFence)
+   bool late = false;
++  // how many barriers its list recorded before it that let a texture be written by what no pass names: aliasing ones,
++  // and those of a render target for unordered access (MTLD3D12CommandQueue's FindRepeats)
++  uint32_t unnamed_writes = 0;
+ };
+ 
+ // a task of a marshal: a vertex function that runs as the pass starts and makes indirect draws' arguments, and the
+@@ -318,6 +321,8 @@ struct ResolveEncoderData : EncoderData {
+   bool discards_src = false;
+   // what the destination alone waits for: a render pass in it reads or writes the texture, so it cannot resolve into it
+   FenceSet dst_wait;
++  // neither texture is written but by a pass that names it, or after a barrier (EncoderData::unnamed_writes)
++  bool repeatable = false;
+ };
+ 
+ template <typename Command>
+diff --git a/tests/breaks/d3d12_resolve_repeats.2.patch b/tests/breaks/d3d12_resolve_repeats.2.patch
+new file mode 100644
+index 00000000..1626e2bd
+--- /dev/null
++++ b/tests/breaks/d3d12_resolve_repeats.2.patch
+@@ -0,0 +1,12 @@
++# a resolve is left out though a pass drew to or cleared a texture of it
++--- a/src/d3d12/d3d12_command_queue.cpp
+++++ b/src/d3d12/d3d12_command_queue.cpp
++@@ -354,7 +354,7 @@
++         case EncoderType::Render: {
++           auto render = static_cast<const RenderEncoderData *>(pass);
++           for (auto &color : render->colors)
++-            writes(color.attachment), writes(color.resolve_attachment);
+++            writes(color.resolve_attachment);
++           break;
++         }
++         case EncoderType::Blit:
+diff --git a/tests/breaks/d3d12_resolve_repeats.3.patch b/tests/breaks/d3d12_resolve_repeats.3.patch
+new file mode 100644
+index 00000000..5f6506f9
+--- /dev/null
++++ b/tests/breaks/d3d12_resolve_repeats.3.patch
+@@ -0,0 +1,12 @@
++# a resolve is left out though a copy wrote its destination
++--- a/src/d3d12/d3d12_command_queue.cpp
+++++ b/src/d3d12/d3d12_command_queue.cpp
++@@ -335,7 +335,7 @@
++     auto copies_to = [&](obj_handle_t texture) {
++       if (last &&
++           (texture == last->src->allocation->texture().handle || texture == last->dst->allocation->texture().handle))
++-        last = nullptr;
+++        ;
++     };
++     for (auto &list : recorded) {
++       uint32_t unnamed_writes = 0;
+diff --git a/tests/breaks/d3d12_resolve_repeats.4.patch b/tests/breaks/d3d12_resolve_repeats.4.patch
+new file mode 100644
+index 00000000..4a5417ae
+--- /dev/null
++++ b/tests/breaks/d3d12_resolve_repeats.4.patch
+@@ -0,0 +1,12 @@
++# a barrier lets a shader or an alias write a texture and the resolve after is left out
++--- a/src/d3d12/d3d12_command_list.cpp
+++++ b/src/d3d12/d3d12_command_list.cpp
++@@ -3939,7 +3939,7 @@
++       scope = pixel_only ? Scope::Pixels : Scope::All;
++     }
++     WriteMarkers();
++-    allocator_->unnamed_writes += std::ranges::any_of(std::span(barriers, Count), [](auto &barrier) {
+++    allocator_->unnamed_writes += 0 * std::ranges::any_of(std::span(barriers, Count), [](auto &barrier) {
++       auto texture = [&] { return static_cast<MTLD3D12Resource *>(barrier.Transition.pResource)->texture.ptr(); };
++       return barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING ||
++              (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && barrier.Transition.pResource &&
+diff --git a/tests/breaks/d3d12_resolve_repeats.5.patch b/tests/breaks/d3d12_resolve_repeats.5.patch
+new file mode 100644
+index 00000000..6c85dcfa
+--- /dev/null
++++ b/tests/breaks/d3d12_resolve_repeats.5.patch
+@@ -0,0 +1,11 @@
++# an enhanced barrier lets a shader or an alias write a texture and the resolve after is left out
++--- a/src/d3d12/d3d12_command_list.cpp
+++++ b/src/d3d12/d3d12_command_list.cpp
++@@ -6606,7 +6606,6 @@
++                    (barrier.after == D3D12_BARRIER_ACCESS_COMMON ||
++                     (barrier.after & D3D12_BARRIER_ACCESS_UNORDERED_ACCESS));
++     });
++-    allocator_->unnamed_writes += aliasing || unordered;
++     if (aliasing)
++       clear_joinable_ = false, va_found_ = nullptr;
++     if (activates && (device_->HasSparseBuffers() || device_->ImportedAliases())) {
+diff --git a/tests/breaks/d3d12_resolve_repeats.6.patch b/tests/breaks/d3d12_resolve_repeats.6.patch
+new file mode 100644
+index 00000000..cf4ba698
+--- /dev/null
++++ b/tests/breaks/d3d12_resolve_repeats.6.patch
+@@ -0,0 +1,12 @@
++# a resolve that predication left out counts as done
++--- a/src/d3d12/d3d12_command_queue.cpp
+++++ b/src/d3d12/d3d12_command_queue.cpp
++@@ -341,7 +341,7 @@
++       // where a predicated region ends, whose resolves may not have run
++       const EncoderData *end = nullptr;
++       for (auto pass = list.entry; pass; pass = pass->next) {
++-        if (std::exchange(unnamed_writes, pass->unnamed_writes) != pass->unnamed_writes || pass == end)
+++        if (std::exchange(unnamed_writes, pass->unnamed_writes) != pass->unnamed_writes)
++           last = nullptr;
++         switch (pass->type) {
++         case EncoderType::Null:
+diff --git a/tests/breaks/d3d12_resolve_repeats.7.patch b/tests/breaks/d3d12_resolve_repeats.7.patch
+new file mode 100644
+index 00000000..fbad41f0
+--- /dev/null
++++ b/tests/breaks/d3d12_resolve_repeats.7.patch
+@@ -0,0 +1,11 @@
++# a list recorded once and executed twice leaves out its resolve both times
++--- a/src/d3d12/d3d12_command_queue.cpp
+++++ b/src/d3d12/d3d12_command_queue.cpp
++@@ -400,7 +400,6 @@
++         }
++       }
++     }
++-    std::erase_if(repeats_, [&](auto pass) { return std::ranges::find(needed, pass) != needed.end(); });
++   }
++ 
++   struct Execute {
+diff --git a/tests/breaks/d3d12_resolve_repeats.patch b/tests/breaks/d3d12_resolve_repeats.patch
+new file mode 100644
+index 00000000..2ca39c08
+--- /dev/null
++++ b/tests/breaks/d3d12_resolve_repeats.patch
+@@ -0,0 +1,12 @@
++# a repeated resolve is encoded again
++--- a/src/d3d12/d3d12_command_queue.cpp
+++++ b/src/d3d12/d3d12_command_queue.cpp
++@@ -384,7 +384,7 @@
++           if (last && !pass->stamps && last->src->allocation == resolve->src->allocation &&
++               last->dst->allocation == resolve->dst->allocation && last->src->key == resolve->src->key &&
++               last->dst->key == resolve->dst->key)
++-            repeats_.push_back(pass);
+++            ;
++           else {
++             last = resolve->repeatable ? resolve : nullptr;
++             needed.push_back(pass);
+diff --git a/tests/d3d12/d3d12_resolve_repeats.cpp b/tests/d3d12/d3d12_resolve_repeats.cpp
+new file mode 100644
+index 00000000..c43f4a21
+--- /dev/null
++++ b/tests/d3d12/d3d12_resolve_repeats.cpp
+@@ -0,0 +1,378 @@
++// contract: a multisampled target resolved again gives what the source and the destination hold by then: the resolve
++// may be left out only where nothing wrote either since the same resolve (MTLD3D12CommandQueue's FindRepeats). each
++// case is the lists of one ExecuteCommandLists, a letter a command, and ends with a resolve whose texels are known.
++// a resolve left out costs no render pass: a child process's trace counts them
++#include "d3d12_test.hpp"
++#include <algorithm>
++#include <cstring>
++#include <filesystem>
++#include <fstream>
++
++// every case, or the one named
++static int
++run(bool unordered, const char *only = nullptr) {
++  ComPtr<ID3D12Device> device;
++  CHECK(make_device(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
++  ComPtr<ID3D12CommandQueue> queue;
++  D3D12_FEATURE_DATA_D3D12_OPTIONS12 options12{};
++  CHECK(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &options12, sizeof(options12)));
++  const D3D12_COMMAND_QUEUE_DESC queue_desc{D3D12_COMMAND_LIST_TYPE_DIRECT};
++  CHECK(device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&queue)));
++
++  constexpr UINT size = 64;
++  constexpr auto format = DXGI_FORMAT_R8G8B8A8_UNORM;
++  constexpr auto rt = D3D12_RESOURCE_STATE_RENDER_TARGET, from = D3D12_RESOURCE_STATE_RESOLVE_SOURCE,
++                 to = D3D12_RESOURCE_STATE_RESOLVE_DEST, copy_to = D3D12_RESOURCE_STATE_COPY_DEST,
++                 copy_from = D3D12_RESOURCE_STATE_COPY_SOURCE;
++  const float colors[3][4] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}};
++  const uint32_t texels[3] = {0xff0000ff, 0xff00ff00, 0xffff0000};
++  D3D12_RESOURCE_DESC desc{
++      D3D12_RESOURCE_DIMENSION_TEXTURE2D,     0, size, size, 1, 1, format, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN,
++      D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
++  };
++  if (unordered)
++    desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
++  // the destination shares its memory with `alias`; `blue` and `other` hold the third color, one and four samples
++  auto info = device->GetResourceAllocationInfo(0, 1, &desc);
++  const D3D12_HEAP_DESC heap_desc{
++      info.SizeInBytes, {D3D12_HEAP_TYPE_DEFAULT}, info.Alignment, D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES
++  };
++  ComPtr<ID3D12Heap> heap;
++  CHECK(device->CreateHeap(&heap_desc, IID_PPV_ARGS(&heap)));
++  ComPtr<ID3D12Resource> source, other, target, alias, blue;
++  for (auto *texture : {target.GetAddressOf(), alias.GetAddressOf()})
++    CHECK(device->CreatePlacedResource(heap.Get(), 0, &desc, rt, nullptr, IID_PPV_ARGS(texture)));
++  const D3D12_HEAP_PROPERTIES own{D3D12_HEAP_TYPE_DEFAULT};
++  CHECK(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &desc, rt, nullptr, IID_PPV_ARGS(&blue)));
++  desc.SampleDesc.Count = 4;
++  desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
++  for (auto *texture : {source.GetAddressOf(), other.GetAddressOf()})
++    CHECK(device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &desc, rt, nullptr, IID_PPV_ARGS(texture)));
++  ComPtr<ID3D12DescriptorHeap> rtvs;
++  const D3D12_DESCRIPTOR_HEAP_DESC rtv_desc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 5};
++  CHECK(device->CreateDescriptorHeap(&rtv_desc, IID_PPV_ARGS(&rtvs)));
++  ID3D12Resource *viewed[5] = {source.Get(), target.Get(), alias.Get(), blue.Get(), other.Get()};
++  D3D12_CPU_DESCRIPTOR_HANDLE rtv[5];
++  for (UINT i = 0; i < 5; i++) {
++    rtv[i] = rtvs->GetCPUDescriptorHandleForHeapStart();
++    rtv[i].ptr += i * device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
++    device->CreateRenderTargetView(viewed[i], nullptr, rtv[i]);
++  }
++  ComPtr<ID3D12DescriptorHeap> views[2];
++  for (auto &view : views) {
++    const D3D12_DESCRIPTOR_HEAP_DESC view_desc{
++        D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
++        &view == views ? D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE : D3D12_DESCRIPTOR_HEAP_FLAG_NONE
++    };
++    CHECK(device->CreateDescriptorHeap(&view_desc, IID_PPV_ARGS(&view)));
++    if (unordered)
++      device->CreateUnorderedAccessView(target.Get(), nullptr, nullptr, view->GetCPUDescriptorHandleForHeapStart());
++  }
++  const UINT pitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
++  auto readback = buffer(device.Get(), D3D12_HEAP_TYPE_READBACK, pitch * size, copy_to);
++  auto upload = buffer(device.Get(), D3D12_HEAP_TYPE_UPLOAD, pitch * size, D3D12_RESOURCE_STATE_GENERIC_READ);
++  // zero, which skips what SetPredication's EQUAL_ZERO covers
++  auto zero = buffer(device.Get(), D3D12_HEAP_TYPE_UPLOAD, 8, D3D12_RESOURCE_STATE_GENERIC_READ);
++  if (!expect(readback && upload && zero, "%s", "a buffer is refused"))
++    return verdict();
++  uint32_t *bytes;
++  CHECK(upload->Map(0, nullptr, (void **)&bytes));
++  std::fill_n(bytes, pitch * size / 4, texels[2]);
++  upload->Unmap(0, nullptr);
++  CHECK(zero->Map(0, nullptr, (void **)&bytes));
++  bytes[0] = bytes[1] = 0;
++  zero->Unmap(0, nullptr);
++
++  // a, b: the source cleared to the first or second color. r: the source resolved into the target. o: `other` is.
++  // c: the target cleared, t: copied to, u: copied to from a buffer, all to the third color. x: the target's memory
++  // cleared to it through `alias`. p: r, predicated out. d: `blue` cleared, which touches neither. =n: list n again.
++  // w: the target cleared to it as an unordered access view. WV: w, split after the first barrier. e, n: w and x with
++  // enhanced barriers
++  constexpr auto common = D3D12_RESOURCE_STATE_COMMON;
++  struct Use {
++    D3D12_BARRIER_SYNC sync;
++    D3D12_BARRIER_ACCESS access;
++    D3D12_BARRIER_LAYOUT layout;
++  };
++  constexpr Use in_common{D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_COMMON, D3D12_BARRIER_LAYOUT_COMMON},
++      in_unordered{
++          D3D12_BARRIER_SYNC_ALL, D3D12_BARRIER_ACCESS_UNORDERED_ACCESS, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS
++      },
++      in_target{
++          D3D12_BARRIER_SYNC_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET, D3D12_BARRIER_LAYOUT_RENDER_TARGET
++      },
++      inactive{D3D12_BARRIER_SYNC_NONE, D3D12_BARRIER_ACCESS_NO_ACCESS, D3D12_BARRIER_LAYOUT_UNDEFINED};
++  auto texture_barrier = [](ID3D12Resource *texture, const Use &before, const Use &after) {
++    return D3D12_TEXTURE_BARRIER{
++        before.sync,
++        after.sync,
++        before.access,
++        after.access,
++        before.layout,
++        after.layout,
++        texture,
++        {~0u},
++        before.layout == D3D12_BARRIER_LAYOUT_UNDEFINED ? D3D12_TEXTURE_BARRIER_FLAG_DISCARD
++                                                        : D3D12_TEXTURE_BARRIER_FLAG_NONE
++    };
++  };
++  struct Case {
++    const char *name;
++    std::vector<const char *> lists;
++    int color;
++  };
++  const Case cases[] = {
++      {"once", {"ar"}, 0},
++      {"again", {"arr"}, 0},
++      {"again, past other work", {"ardrdr"}, 0},
++      {"again in the next list", {"ar", "dr"}, 0},
++      {"source cleared", {"arbr"}, 1},
++      {"source cleared in the next list", {"ar", "br"}, 1},
++      {"source cleared at a list's end", {"arb", "r"}, 1},
++      {"target cleared", {"arcr"}, 0},
++      {"target cleared at a list's end", {"arc", "r"}, 0},
++      {"target copied to", {"artr"}, 0},
++      {"target copied to from a buffer", {"arur"}, 0},
++      {"another source resolved between", {"aror"}, 0},
++      {"another source resolved last", {"arro"}, 2},
++      {"memory aliased", {"arxr"}, 0},
++      {"memory aliased in a list between", {"ar", "x", "r"}, 0},
++      {"target written unordered", {"arwr"}, 0},
++      {"target written unordered in a list between", {"ar", "w", "r"}, 0},
++      {"target written unordered at a list's end", {"arw", "r"}, 0},
++      {"target written unordered after a barrier at a list's end", {"ardW", "V", "r"}, 0},
++      {"target written unordered, enhanced barriers", {"arer"}, 0},
++      {"memory aliased, enhanced barriers", {"arnr"}, 0},
++      {"first predicated out", {"bracpr"}, 0},
++      {"second predicated out", {"arbp"}, 0},
++      {"twice over", {"arrbrr"}, 1},
++      {"one list again, the source cleared between", {"ar", "r", "b", "=1"}, 1},
++      {"one list again, the target cleared between", {"ar", "r", "c", "=1"}, 0},
++      {"one list again, nothing between", {"a", "r", "=1"}, 0},
++  };
++  for (auto &test : cases) {
++    auto uses = [&](const char *letters) {
++      return std::ranges::any_of(test.lists, [&](auto commands) { return strpbrk(commands, letters); });
++    };
++    if ((only && strcmp(only, test.name)) || (!unordered && uses("wWe")) ||
++        (!options12.EnhancedBarriersSupported && uses("en")))
++      continue;
++    step("%s%s", test.name, unordered ? ", a target with unordered access" : "");
++    std::vector<ComPtr<ID3D12CommandAllocator>> allocators;
++    std::vector<ComPtr<ID3D12GraphicsCommandList>> lists;
++    auto begin = [&] {
++      allocators.emplace_back();
++      lists.emplace_back();
++      CHECK(device->CreateCommandAllocator(queue_desc.Type, IID_PPV_ARGS(allocators.back().GetAddressOf())));
++      CHECK(device->CreateCommandList(
++          0, queue_desc.Type, allocators.back().Get(), nullptr, IID_PPV_ARGS(lists.back().GetAddressOf())
++      ));
++      return 0;
++    };
++    auto record = [&](ID3D12GraphicsCommandList *list, const char *commands) {
++      auto resolve = [&](ID3D12Resource *samples) {
++        transition(list, samples, rt, from);
++        transition(list, target.Get(), rt, to);
++        list->ResolveSubresource(target.Get(), 0, samples, 0, format);
++        transition(list, target.Get(), to, rt);
++        transition(list, samples, from, rt);
++      };
++      D3D12_RESOURCE_BARRIER barrier{D3D12_RESOURCE_BARRIER_TYPE_ALIASING};
++      auto write_unordered = [&] {
++        auto heap = views[0].Get();
++        list->SetDescriptorHeaps(1, &heap);
++        list->ClearUnorderedAccessViewFloat(
++            heap->GetGPUDescriptorHandleForHeapStart(), views[1]->GetCPUDescriptorHandleForHeapStart(), target.Get(),
++            colors[2], 0, nullptr
++        );
++      };
++      auto enhanced = [&](std::initializer_list<D3D12_TEXTURE_BARRIER> barriers) {
++        D3D12_BARRIER_GROUP group{D3D12_BARRIER_TYPE_TEXTURE, UINT(barriers.size())};
++        group.pTextureBarriers = barriers.begin();
++        ComPtr<ID3D12GraphicsCommandList7> list7;
++        if (expect(SUCCEEDED(list->QueryInterface(IID_PPV_ARGS(&list7))), "%s", "no ID3D12GraphicsCommandList7"))
++          list7->Barrier(1, &group);
++      };
++      D3D12_TEXTURE_COPY_LOCATION at{target.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX},
++          texture{blue.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX},
++          texels{upload.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
++      texels.PlacedFootprint.Footprint = {format, size, size, 1, pitch};
++      for (auto c = commands; *c; c++)
++        switch (*c) {
++        case 'a':
++        case 'b':
++          list->ClearRenderTargetView(rtv[0], colors[*c - 'a'], 0, nullptr);
++          break;
++        case 'r':
++          resolve(source.Get());
++          break;
++        case 'o':
++          list->ClearRenderTargetView(rtv[4], colors[2], 0, nullptr);
++          resolve(other.Get());
++          break;
++        case 'c':
++          list->ClearRenderTargetView(rtv[1], colors[2], 0, nullptr);
++          break;
++        case 'd':
++          list->ClearRenderTargetView(rtv[3], colors[2], 0, nullptr);
++          break;
++        case 't':
++          list->ClearRenderTargetView(rtv[3], colors[2], 0, nullptr);
++          transition(list, blue.Get(), rt, copy_from);
++          transition(list, target.Get(), rt, copy_to);
++          list->CopyTextureRegion(&at, 0, 0, 0, &texture, nullptr);
++          transition(list, target.Get(), copy_to, rt);
++          transition(list, blue.Get(), copy_from, rt);
++          break;
++        case 'u':
++          transition(list, target.Get(), rt, copy_to);
++          list->CopyTextureRegion(&at, 0, 0, 0, &texels, nullptr);
++          transition(list, target.Get(), copy_to, rt);
++          break;
++        case 'w':
++        case 'W':
++          transition(list, target.Get(), rt, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++          if (*c == 'W')
++            break;
++          [[fallthrough]];
++        case 'V':
++          write_unordered();
++          transition(list, target.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, rt);
++          break;
++        case 'e':
++          transition(list, target.Get(), rt, common);
++          enhanced({texture_barrier(target.Get(), in_common, in_unordered)});
++          write_unordered();
++          enhanced({texture_barrier(target.Get(), in_unordered, in_common)});
++          transition(list, target.Get(), common, rt);
++          break;
++        case 'n':
++          transition(list, target.Get(), rt, common);
++          transition(list, alias.Get(), rt, common);
++          enhanced(
++              {texture_barrier(target.Get(), in_common, inactive), texture_barrier(alias.Get(), inactive, in_target)}
++          );
++          list->ClearRenderTargetView(rtv[2], colors[2], 0, nullptr);
++          enhanced(
++              {texture_barrier(alias.Get(), in_target, inactive), texture_barrier(target.Get(), inactive, in_common)}
++          );
++          enhanced({texture_barrier(alias.Get(), inactive, in_common)});
++          transition(list, alias.Get(), common, rt);
++          transition(list, target.Get(), common, rt);
++          break;
++        case 'x':
++          barrier.Aliasing = {target.Get(), alias.Get()};
++          list->ResourceBarrier(1, &barrier);
++          list->ClearRenderTargetView(rtv[2], colors[2], 0, nullptr);
++          barrier.Aliasing = {alias.Get(), target.Get()};
++          list->ResourceBarrier(1, &barrier);
++          break;
++        case 'p':
++          list->SetPredication(zero.Get(), 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
++          resolve(source.Get());
++          list->SetPredication(nullptr, 0, D3D12_PREDICATION_OP_EQUAL_ZERO);
++          break;
++        }
++    };
++    std::vector<ID3D12CommandList *> order;
++    for (auto commands : test.lists) {
++      if (*commands == '=') {
++        order.push_back(order[commands[1] - '0']);
++        continue;
++      }
++      if (begin())
++        return 1;
++      record(lists.back().Get(), commands);
++      CHECK(lists.back()->Close());
++      order.push_back(lists.back().Get());
++    }
++    // twice: a list that runs again repeats nothing of its own last run
++    for (int i = 0; i < 2; i++)
++      queue->ExecuteCommandLists(order.size(), order.data());
++    CHECK(forget(readback.Get()));
++    if (begin())
++      return 1;
++    auto list = lists.back().Get();
++    transition(list, target.Get(), rt, copy_from);
++    D3D12_TEXTURE_COPY_LOCATION out{readback.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT},
++        in{target.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
++    out.PlacedFootprint.Footprint = {format, size, size, 1, pitch};
++    list->CopyTextureRegion(&out, 0, 0, 0, &in, nullptr);
++    transition(list, target.Get(), copy_from, rt);
++    CHECK(submit(device.Get(), queue.Get(), list));
++    CHECK(readback->Map(0, nullptr, (void **)&bytes));
++    unsigned wrong = 0;
++    for (UINT y = 0; y < size; y++)
++      for (UINT x = 0; x < size; x++)
++        wrong += bytes[y * pitch / 4 + x] != texels[test.color];
++    auto got = bytes[0];
++    readback->Unmap(0, nullptr);
++    expect(
++        !wrong, "%s: %u of %u texels are not %08x (the first is %08x)", test.name, wrong, size * size,
++        texels[test.color], got
++    );
++  }
++  return 0;
++}
++
++// the render passes of the named case, from the trace of a child process that runs it alone
++static unsigned
++render_passes(const char *exe, const char *name) {
++  char temporary[MAX_PATH], directory[MAX_PATH];
++  GetTempPathA(sizeof(temporary), temporary);
++  if (!expect(
++          GetTempFileNameA(temporary, "mtl", 0, directory) && DeleteFileA(directory) &&
++              CreateDirectoryA(directory, nullptr),
++          "%s", "no directory for the trace"
++      ))
++    return 0;
++  SetEnvironmentVariableA("MULLION_LOG_PATH", directory);
++  SetEnvironmentVariableA("MULLION_LOG_LEVEL", "info");
++  SetEnvironmentVariableA("MULLION_TRACE_ENCODERS", "1");
++  SetEnvironmentVariableA("MULLION_DIAG", nullptr);
++  auto command = std::string("\"") + exe + "\" count \"" + name + "\"";
++  STARTUPINFOA startup{sizeof(startup)};
++  PROCESS_INFORMATION process{};
++  DWORD result = 1;
++  if (expect(
++          CreateProcessA(exe, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process), "%s",
++          "the child does not start"
++      )) {
++    if (WaitForSingleObject(process.hProcess, 120000) != WAIT_OBJECT_0)
++      TerminateProcess(process.hProcess, 1);
++    GetExitCodeProcess(process.hProcess, &result);
++    CloseHandle(process.hThread);
++    CloseHandle(process.hProcess);
++  }
++  expect(!result, "%s: the child returns %lu", name, result);
++  unsigned passes = 0;
++  for (auto &entry : std::filesystem::directory_iterator(directory)) {
++    std::ifstream log(entry.path());
++    for (std::string line; std::getline(log, line);) {
++      unsigned api, render;
++      if (sscanf(line.c_str(), "info:  D3D12 encoders Metal%u: render=%u", &api, &render) == 2)
++        passes += render;
++    }
++  }
++  std::filesystem::remove_all(directory);
++  return passes;
++}
++
++int
++main(int argc, char **argv) {
++  if (argc > 2) {
++    int failed = run(false, argv[2]);
++    return failed ? failed : verdict();
++  }
++  for (bool unordered : {false, true})
++    if (int failed = run(unordered))
++      return failed;
++  char exe[MAX_PATH];
++  CHECK(GetModuleFileNameA(nullptr, exe, sizeof(exe)) ? S_OK : E_FAIL);
++  step("render passes");
++  unsigned once = render_passes(exe, "once"), again = render_passes(exe, "again"),
++           cleared = render_passes(exe, "source cleared");
++  expect(once && again == once, "a repeated resolve costs render passes: %u, %u without it", again, once);
++  expect(cleared > once, "%u render passes with a second clear and resolve, %u without", cleared, once);
++  return verdict();
++}
+diff --git a/tests/d3d12/meson.build b/tests/d3d12/meson.build
+index 367ea908..e65a2fad 100644
+--- a/tests/d3d12/meson.build
++++ b/tests/d3d12/meson.build
+@@ -76,7 +76,7 @@ foreach front_end : ['dxil', 'dxbc']
+          env: run[1] == '0' ? [] : ['MULLION_CONFIG=d3d12.samplerLodBias=' + run[1]], timeout: 600)
+   endforeach
+ endforeach
+-foreach t : [['d3d12_sdk_configuration', []], ['d3d12_clip_distance', ['timing']], ['d3d12_archive_samplers', []], ['d3d12_archive_files', []], ['d3d12_metal4_passes', []], ['d3d12_atomic64_forms', [], ['dxil']], ['d3d12_blending', []], ['d3d12_cull_mesh', []], ['d3d12_cull_distance', []], ['d3d12_block_values', []], ['d3d12_buffer_description', []], ['d3d12_placement', []], ['d3d12_small_placement', [], ['dxil']], ['d3d12_buffer_regions', []], ['d3d12_buffer_stores', [], ['dxil']], ['d3d12_depth_copy', []], ['d3d12_depth_formats', []], ['d3d12_depth_stencil', []], ['d3d12_descriptor_ranges', []], ['d3d12_device_removal', []], ['d3d12_dxbc_arithmetic', [], ['dxbc']], ['d3d12_dxbc_calls', [], ['dxbc']], ['d3d12_footprints', []], ['d3d12_format_blend', []], ['d3d12_format_cpu', []], ['d3d12_format_logic', []], ['d3d12_format_msaa', []], ['d3d12_format_values', []], ['d3d12_format_vertices', []], ['d3d12_gather', []], ['d3d12_ia_patches', []], ['d3d12_indirect_roots', []], ['d3d12_indirect_state', []], ['d3d12_isnormal', [], ['dxil']], ['d3d12_dxil_converted', [], ['dxil']], ['d3d12_logic', []], ['d3d12_objects', []], ['d3d12_om_order', []], ['d3d12_packed', [], ['dxil']], ['d3d12_raster', []], ['d3d12_raster_bias', []], ['d3d12_raster_samples', []], ['d3d12_residency_api', []], ['d3d12_resource_map', []], ['d3d12_root_constants', []], ['d3d12_root_limits', []], ['d3d12_root_ranges', []], ['d3d12_sample_mask', []], ['d3d12_sample_positions', []], ['d3d12_shader_groups', []], ['d3d12_streamout_indirect', []], ['d3d12_swapchain_rendering', ['window']], ['d3d12_vertex_formats', []], ['d3d12_wave_helpers', [], ['dxil']], ['d3d12_wave_size', [], ['dxil']], ['d3d12_wave_types', [], ['dxil']], ['d3d12_sm67', [], ['dxil']], ['d3d12_conservative', []], ['d3d12_conservative_hull', []], ['d3d12_pipeline_formats', []], ['d3d12_pipeline_acceptance', []], ['d3d12_query_validation', []], ['d3d12_geometry_oversize', []], ['d3d12_startup', []], ['d3d12_sampler_slots', []], ['d3d12_sampler_anisotropy', []], ['d3d12_anisotropy_bias', []], ['d3d12_groupsync', []], ['d3d12_custom_readback', []], ['d3d12_frac', []], ['d3d12_pixel_math', []], ['d3d12_atomic64_parts', [], ['dxil']], ['d3d12_view_types', []], ['d3d12_indirect_many', []], ['d3d12_indirect_shared', []], ['d3d12_indirect_sprites', []], ['d3d12_commandlist8', []], ['d3d12_queued_present', []], ['d3d12_present_latency', ['window']], ['d3d12_statistics_heap', []], ['d3d12_shader_flags', []], ['d3d12_atomic64_fallback', [], ['dxil']], ['d3d12_atomic64_split', [], ['dxil']], ['d3d12_minmax', []], ['d3d12_wave_float', [], ['dxil']], ['d3d12_fmad', []], ['d3d12_precise_sqrt', []], ['d3d12_rgb32', []], ['d3d12_clear_rectangles', []], ['d3d12_clear_values', []], ['d3d12_clear_uav_bits', [], ['dxil']], ['d3d12_clear_folds', []], ['d3d12_clear_threads', []], ['d3d12_clear_uav_far', [], ['dxbc']], ['d3d12_copy_runs', [], ['dxil']], ['d3d12_double_ops', []], ['d3d12_view_threads', []], ['d3d12_alias_submissions', []], ['d3d12_view_instance_mask', []], ['d3d12_view_instancing', []], ['d3d12_uav_casts', []], ['d3d12_attachments', []], ['d3d12_copy_formats', []], ['d3d12_destruction', []], ['d3d12_heap_import', []], ['d3d12_library', []], ['d3d12_ray_exports', [], ['dxil']], ['d3d12_root_versions', []], ['d3d12_sparse_remap', []], ['d3d12_psout', []], ['d3d12_shared_fence', []], ['d3d12_shared_texture', [], ['dxil']], ['d3d12_fence_release', []], ['d3d12_resource_interfaces', []], ['d3d12_planar', []], ['d3d12_feature_queries', []], ['d3d12_embedded', []], ['d3d12_stream_defaults', []], ['d3d12_cbuffer_layout', []], ['d3d12_rov_root', []], ['d3d12_integer_blending', []], ['d3d12_state_validation', [], ['dxil']], ['d3d12_swapchain_refs', []], ['d3d12_swapchain_creation', []], ['d3d12_sample_residency', []], ['d3d12_denorm', []], ['d3d12_recording_failure', []], ['d3d12_view_min_lod', []], ['d3d12_view_formats', []], ['d3d12_release_in_flight', [], ['dxil']], ['d3d12_allocator_reset_in_flight', []], ['d3d12_heap_release_in_flight', []], ['d3d12_validation', []], ['d3d12_swapchain_fullscreen', ['window']], ['d3d12_buffer_loads', []], ['d3d12_profile', ['timing']], ['d3d12_idle_residency', ['timing']], ['d3d12_shadercache', []], ['d3d12_pipeline_times', []], ['d3d12_sampling', []], ['d3d12_compute', []], ['d3d12_dispatch_order', []], ['d3d12_resources', []], ['d3d12_math', []], ['d3d12_msaa', []], ['d3d12_msaa8', []], ['d3d12_features', []], ['d3d12_obligations', []], ['d3d12_sizes', []], ['d3d12_queues', []], ['d3d12_queue_turns', []], ['d3d12_submission', []], ['d3d12_persistent', []], ['d3d12_residency', []], ['d3d12_together', []], ['d3d12_together_size', []], ['d3d12_fetch', []], ['d3d12_parts', []], ['d3d12_corpus', []], ['d3d12_operations', []], ['d3d12_precache', []], ['d3d12_garbled', []], ['d3d12_bytecode_length', []], ['d3d12_mipchain', []], ['d3d12_layers', []], ['d3d12_groupshared', []], ['d3d12_groupleader', []], ['d3d12_coherent_textures', []], ['d3d12_wavegroups', [], ['dxil']], ['d3d12_later', []], ['d3d12_indirect', []], ['d3d12_indirect_draw', []], ['d3d12_indirect_written', []], ['d3d12_indirect_frames', []], ['d3d12_steady', []], ['d3d12_released', []], ['d3d12_released_memory', []], ['d3d12_bounds', []], ['d3d12_texture_bounds', []], ['d3d12_instances', []], ['d3d12_atomic64_pixels', [], ['dxil']], ['d3d12_reads', []], ['d3d12_indirect_vertices', []], ['d3d12_barrier', []], ['d3d12_split_barrier', []], ['d3d12_ignore_failed_pipelines', [], ['dxil']], ['d3d12_fences', []], ['d3d12_wave', [], ['dxil']], ['d3d12_heap', [], ['dxil']], ['d3d12_sm66', [], ['dxil']], ['d3d12_quads', [], ['dxil']], ['d3d12_half', [], ['dxil']], ['d3d12_levels', []], ['d3d12_viewports', []], ['d3d12_viewport_reach', []], ['d3d12_texel_reach', []], ['d3d12_rectangles_many', []], ['d3d12_queries', []], ['d3d12_render_pass', []], ['d3d12_depth_unbound', []], ['d3d12_pass_pipelines', []], ['d3d12_depth_bias_dynamic', []], ['d3d12_root_cover', []], ['d3d12_pipeline_statistics', []], ['d3d12_occlusion_far', []], ['d3d12_occlusion_many', []], ['d3d12_occlusion_wide', []], ['d3d12_occlusion_passes', []], ['d3d12_occlusion_replay', []], ['d3d12_frames', []], ['d3d12_indirect_start', []], ['d3d12_indirect_extras', []], ['d3d12_indirect_stride', []], ['d3d12_streamout_arguments', []], ['d3d12_recorded', []], ['d3d12_predication', []], ['d3d12_predication_long', []], ['d3d12_cached', []], ['d3d12_shared_shaders', []], ['d3d12_resolve', []], ['d3d12_tiled', []], ['d3d12_tiled3d', []], ['d3d12_tiled_formats', [], ['dxil']], ['d3d12_bundle', []], ['d3d12_bundle_queries', []], ['d3d12_recording', []], ['d3d12_loader', []], ['d3d12_copytiles', []], ['d3d12_depthbounds', []], ['d3d12_depthbounds_samples', []], ['d3d12_pass_overlap', []], ['d3d12_late_vertices', []], ['d3d12_list_overlap', []], ['d3d12_list_join', []], ['d3d12_vrs', []], ['d3d12_vrs_discard', []], ['d3d12_tilemap', []], ['d3d12_tile_unmap', []], ['d3d12_border', []], ['d3d12_border_pipelines', []], ['d3d12_sampler_pipelines', []], ['d3d12_tessellation', []], ['d3d12_patches', []], ['d3d12_tessellator', []], ['d3d12_tessellation_payload', []], ['d3d12_tessellation_streamout', []], ['d3d12_tessellation_streamout_payload', []], ['d3d12_tessellation_depth_bounds', []], ['d3d12_tessellation_large_draw', ['timing']], ['d3d12_tessellation_mesh_output', ['timing']], ['d3d12_patch_ids', []], ['d3d12_atomic64', [], ['dxil']], ['d3d12_visibility', [], ['dxil']], ['d3d12_geometry', []], ['d3d12_streamout', []], ['d3d12_streamout_writes', []], ['d3d12_streamout_fixed', []], ['d3d12_assembly', []], ['d3d12_primitiveid', []], ['d3d12_draws', []], ['d3d12_copies', []], ['d3d12_wide', []], ['d3d12_mesh', [], ['dxil']], ['d3d12_indirect_mesh_roots', [], ['dxil']], ['d3d12_meshout', [], ['dxil']], ['d3d12_mesh_groups', ['timing'], ['dxil']], ['d3d12_varyings', []], ['d3d12_feedback', [], ['dxil']], ['d3d12_feedback_lanes', [], ['dxil']], ['d3d12_rayquery', [], ['dxil']], ['d3d12_raytracing', [], ['dxil']], ['d3d12_ray_generation', [], ['dxil']], ['d3d12_ray_shader_kinds', [], ['dxil']], ['d3d12_present', ['window']], ['d3d12_video', ['window']], ['d3d12_presented', ['window']], ['d3d12_swapchain', ['window']], ['d3d12_child', ['window']], ['d3d12_ps_writes', []], ['d3d12_minmax_filters', []], ['d3d12_load_order', []], ['d3d12_ray_local_only', [], ['dxil']], ['d3d12_ray_bundle', [], ['dxil']], ['d3d12_integer_division', []], ['d3d12_barrier_arrays', []], ['d3d12_tiling_untiled', [], ['dxil']], ['d3d12_target_array_rest', [], ['dxil']], ['d3d12_refused_views', []], ['d3d12_heap_out_of_memory', [], ['dxil']], ['d3d12_placed_heap_released', []], ['d3d12_dsv_unknown_format', []], ['d3d12_device_singleton', []], ['d3d12_sample_mask_depth', []], ['d3d12_coverage_blend', []], ['d3d12_vertex_buffer_slots', []], ['d3d12_geometry_limit', []], ['d3d12_sampler_table_lod', []], ['d3d12_sample_branch_merge', []], ['d3d12_clear_arguments', []], ['d3d12_markers', []], ['d3d12_completion', []], ['d3d12_completion_buffers', []], ['d3d12_indirect_allocators', []], ['d3d12_alias_enhanced', []], ['d3d12_alias_chain', []], ['d3d12_alias_open_pass', []], ['d3d12_shared_fence_value', []], ['d3d12_shared_fence_waits', []], ['d3d12_shared_fence_teardown', []], ['d3d12_sample_compare_1d', []], ['d3d12_sample_nan', []], ['d3d12_fence_event_handles', []], ['d3d12_float_atomics', [], ['dxil']], ['d3d12_viewport_index', []], ['d3d12_depthbounds_queries', []], ['d3d12_streamout_reset', []], ['d3d12_view_kinds', [], ['dxbc']], ['d3d12_raytracing_off', []], ['d3d12_pipeline_sharing', []], ['d3d12_archive_draw', []], ['d3d12_pipeline_memory', []], ['d3d12_archive_folders', [], ['dxil']], ['d3d12_archive_versions', [], ['dxil']], ['d3d12_deferred_pipelines', []], ['d3d12_sparse_tail', []], ['d3d12_device15', [], ['dxil']], ['d3d12_null_bindings', []], ['d3d12_root_passes', []], ['d3d12_wave_size_range', [], ['dxil']], ['d3d12_sm68', [], ['dxil']], ['d3d12_discard', []], ['d3d12_target_reuse', []], ['d3d12_copy_timestamps', [], ['dxil']], ['d3d12_statistics_draws', []], ['d3d12_alias_imported', []], ['d3d12_query_reruns', []], ['d3d12_query_lists', []], ['d3d12_query_memory', []], ['d3d12_device12', []], ['d3d12_streamout_alone_large', []], ['d3d12_query_cpu_resolve', []], ['d3d12_timestamp_queues', []], ['d3d12_ray_dispatch_limit', [], ['dxil']], ['d3d12_integer_sampling', [], ['dxil']], ['d3d12_writable_msaa', [], ['dxil']], ['d3d12_block_casts', []], ['d3d12_castable_formats', []], ['d3d12_alias_srgb', []], ['d3d12_render_pass_validation', []], ['d3d12_drawable_profile', ['window'], ['dxil']], ['d3d12_replay_memory', []]]
++foreach t : [['d3d12_sdk_configuration', []], ['d3d12_resolve_repeats', []], ['d3d12_clip_distance', ['timing']], ['d3d12_archive_samplers', []], ['d3d12_archive_files', []], ['d3d12_metal4_passes', []], ['d3d12_atomic64_forms', [], ['dxil']], ['d3d12_blending', []], ['d3d12_cull_mesh', []], ['d3d12_cull_distance', []], ['d3d12_block_values', []], ['d3d12_buffer_description', []], ['d3d12_placement', []], ['d3d12_small_placement', [], ['dxil']], ['d3d12_buffer_regions', []], ['d3d12_buffer_stores', [], ['dxil']], ['d3d12_depth_copy', []], ['d3d12_depth_formats', []], ['d3d12_depth_stencil', []], ['d3d12_descriptor_ranges', []], ['d3d12_device_removal', []], ['d3d12_dxbc_arithmetic', [], ['dxbc']], ['d3d12_dxbc_calls', [], ['dxbc']], ['d3d12_footprints', []], ['d3d12_format_blend', []], ['d3d12_format_cpu', []], ['d3d12_format_logic', []], ['d3d12_format_msaa', []], ['d3d12_format_values', []], ['d3d12_format_vertices', []], ['d3d12_gather', []], ['d3d12_ia_patches', []], ['d3d12_indirect_roots', []], ['d3d12_indirect_state', []], ['d3d12_isnormal', [], ['dxil']], ['d3d12_dxil_converted', [], ['dxil']], ['d3d12_logic', []], ['d3d12_objects', []], ['d3d12_om_order', []], ['d3d12_packed', [], ['dxil']], ['d3d12_raster', []], ['d3d12_raster_bias', []], ['d3d12_raster_samples', []], ['d3d12_residency_api', []], ['d3d12_resource_map', []], ['d3d12_root_constants', []], ['d3d12_root_limits', []], ['d3d12_root_ranges', []], ['d3d12_sample_mask', []], ['d3d12_sample_positions', []], ['d3d12_shader_groups', []], ['d3d12_streamout_indirect', []], ['d3d12_swapchain_rendering', ['window']], ['d3d12_vertex_formats', []], ['d3d12_wave_helpers', [], ['dxil']], ['d3d12_wave_size', [], ['dxil']], ['d3d12_wave_types', [], ['dxil']], ['d3d12_sm67', [], ['dxil']], ['d3d12_conservative', []], ['d3d12_conservative_hull', []], ['d3d12_pipeline_formats', []], ['d3d12_pipeline_acceptance', []], ['d3d12_query_validation', []], ['d3d12_geometry_oversize', []], ['d3d12_startup', []], ['d3d12_sampler_slots', []], ['d3d12_sampler_anisotropy', []], ['d3d12_anisotropy_bias', []], ['d3d12_groupsync', []], ['d3d12_custom_readback', []], ['d3d12_frac', []], ['d3d12_pixel_math', []], ['d3d12_atomic64_parts', [], ['dxil']], ['d3d12_view_types', []], ['d3d12_indirect_many', []], ['d3d12_indirect_shared', []], ['d3d12_indirect_sprites', []], ['d3d12_commandlist8', []], ['d3d12_queued_present', []], ['d3d12_present_latency', ['window']], ['d3d12_statistics_heap', []], ['d3d12_shader_flags', []], ['d3d12_atomic64_fallback', [], ['dxil']], ['d3d12_atomic64_split', [], ['dxil']], ['d3d12_minmax', []], ['d3d12_wave_float', [], ['dxil']], ['d3d12_fmad', []], ['d3d12_precise_sqrt', []], ['d3d12_rgb32', []], ['d3d12_clear_rectangles', []], ['d3d12_clear_values', []], ['d3d12_clear_uav_bits', [], ['dxil']], ['d3d12_clear_folds', []], ['d3d12_clear_threads', []], ['d3d12_clear_uav_far', [], ['dxbc']], ['d3d12_copy_runs', [], ['dxil']], ['d3d12_double_ops', []], ['d3d12_view_threads', []], ['d3d12_alias_submissions', []], ['d3d12_view_instance_mask', []], ['d3d12_view_instancing', []], ['d3d12_uav_casts', []], ['d3d12_attachments', []], ['d3d12_copy_formats', []], ['d3d12_destruction', []], ['d3d12_heap_import', []], ['d3d12_library', []], ['d3d12_ray_exports', [], ['dxil']], ['d3d12_root_versions', []], ['d3d12_sparse_remap', []], ['d3d12_psout', []], ['d3d12_shared_fence', []], ['d3d12_shared_texture', [], ['dxil']], ['d3d12_fence_release', []], ['d3d12_resource_interfaces', []], ['d3d12_planar', []], ['d3d12_feature_queries', []], ['d3d12_embedded', []], ['d3d12_stream_defaults', []], ['d3d12_cbuffer_layout', []], ['d3d12_rov_root', []], ['d3d12_integer_blending', []], ['d3d12_state_validation', [], ['dxil']], ['d3d12_swapchain_refs', []], ['d3d12_swapchain_creation', []], ['d3d12_sample_residency', []], ['d3d12_denorm', []], ['d3d12_recording_failure', []], ['d3d12_view_min_lod', []], ['d3d12_view_formats', []], ['d3d12_release_in_flight', [], ['dxil']], ['d3d12_allocator_reset_in_flight', []], ['d3d12_heap_release_in_flight', []], ['d3d12_validation', []], ['d3d12_swapchain_fullscreen', ['window']], ['d3d12_buffer_loads', []], ['d3d12_profile', ['timing']], ['d3d12_idle_residency', ['timing']], ['d3d12_shadercache', []], ['d3d12_pipeline_times', []], ['d3d12_sampling', []], ['d3d12_compute', []], ['d3d12_dispatch_order', []], ['d3d12_resources', []], ['d3d12_math', []], ['d3d12_msaa', []], ['d3d12_msaa8', []], ['d3d12_features', []], ['d3d12_obligations', []], ['d3d12_sizes', []], ['d3d12_queues', []], ['d3d12_queue_turns', []], ['d3d12_submission', []], ['d3d12_persistent', []], ['d3d12_residency', []], ['d3d12_together', []], ['d3d12_together_size', []], ['d3d12_fetch', []], ['d3d12_parts', []], ['d3d12_corpus', []], ['d3d12_operations', []], ['d3d12_precache', []], ['d3d12_garbled', []], ['d3d12_bytecode_length', []], ['d3d12_mipchain', []], ['d3d12_layers', []], ['d3d12_groupshared', []], ['d3d12_groupleader', []], ['d3d12_coherent_textures', []], ['d3d12_wavegroups', [], ['dxil']], ['d3d12_later', []], ['d3d12_indirect', []], ['d3d12_indirect_draw', []], ['d3d12_indirect_written', []], ['d3d12_indirect_frames', []], ['d3d12_steady', []], ['d3d12_released', []], ['d3d12_released_memory', []], ['d3d12_bounds', []], ['d3d12_texture_bounds', []], ['d3d12_instances', []], ['d3d12_atomic64_pixels', [], ['dxil']], ['d3d12_reads', []], ['d3d12_indirect_vertices', []], ['d3d12_barrier', []], ['d3d12_split_barrier', []], ['d3d12_ignore_failed_pipelines', [], ['dxil']], ['d3d12_fences', []], ['d3d12_wave', [], ['dxil']], ['d3d12_heap', [], ['dxil']], ['d3d12_sm66', [], ['dxil']], ['d3d12_quads', [], ['dxil']], ['d3d12_half', [], ['dxil']], ['d3d12_levels', []], ['d3d12_viewports', []], ['d3d12_viewport_reach', []], ['d3d12_texel_reach', []], ['d3d12_rectangles_many', []], ['d3d12_queries', []], ['d3d12_render_pass', []], ['d3d12_depth_unbound', []], ['d3d12_pass_pipelines', []], ['d3d12_depth_bias_dynamic', []], ['d3d12_root_cover', []], ['d3d12_pipeline_statistics', []], ['d3d12_occlusion_far', []], ['d3d12_occlusion_many', []], ['d3d12_occlusion_wide', []], ['d3d12_occlusion_passes', []], ['d3d12_occlusion_replay', []], ['d3d12_frames', []], ['d3d12_indirect_start', []], ['d3d12_indirect_extras', []], ['d3d12_indirect_stride', []], ['d3d12_streamout_arguments', []], ['d3d12_recorded', []], ['d3d12_predication', []], ['d3d12_predication_long', []], ['d3d12_cached', []], ['d3d12_shared_shaders', []], ['d3d12_resolve', []], ['d3d12_tiled', []], ['d3d12_tiled3d', []], ['d3d12_tiled_formats', [], ['dxil']], ['d3d12_bundle', []], ['d3d12_bundle_queries', []], ['d3d12_recording', []], ['d3d12_loader', []], ['d3d12_copytiles', []], ['d3d12_depthbounds', []], ['d3d12_depthbounds_samples', []], ['d3d12_pass_overlap', []], ['d3d12_late_vertices', []], ['d3d12_list_overlap', []], ['d3d12_list_join', []], ['d3d12_vrs', []], ['d3d12_vrs_discard', []], ['d3d12_tilemap', []], ['d3d12_tile_unmap', []], ['d3d12_border', []], ['d3d12_border_pipelines', []], ['d3d12_sampler_pipelines', []], ['d3d12_tessellation', []], ['d3d12_patches', []], ['d3d12_tessellator', []], ['d3d12_tessellation_payload', []], ['d3d12_tessellation_streamout', []], ['d3d12_tessellation_streamout_payload', []], ['d3d12_tessellation_depth_bounds', []], ['d3d12_tessellation_large_draw', ['timing']], ['d3d12_tessellation_mesh_output', ['timing']], ['d3d12_patch_ids', []], ['d3d12_atomic64', [], ['dxil']], ['d3d12_visibility', [], ['dxil']], ['d3d12_geometry', []], ['d3d12_streamout', []], ['d3d12_streamout_writes', []], ['d3d12_streamout_fixed', []], ['d3d12_assembly', []], ['d3d12_primitiveid', []], ['d3d12_draws', []], ['d3d12_copies', []], ['d3d12_wide', []], ['d3d12_mesh', [], ['dxil']], ['d3d12_indirect_mesh_roots', [], ['dxil']], ['d3d12_meshout', [], ['dxil']], ['d3d12_mesh_groups', ['timing'], ['dxil']], ['d3d12_varyings', []], ['d3d12_feedback', [], ['dxil']], ['d3d12_feedback_lanes', [], ['dxil']], ['d3d12_rayquery', [], ['dxil']], ['d3d12_raytracing', [], ['dxil']], ['d3d12_ray_generation', [], ['dxil']], ['d3d12_ray_shader_kinds', [], ['dxil']], ['d3d12_present', ['window']], ['d3d12_video', ['window']], ['d3d12_presented', ['window']], ['d3d12_swapchain', ['window']], ['d3d12_child', ['window']], ['d3d12_ps_writes', []], ['d3d12_minmax_filters', []], ['d3d12_load_order', []], ['d3d12_ray_local_only', [], ['dxil']], ['d3d12_ray_bundle', [], ['dxil']], ['d3d12_integer_division', []], ['d3d12_barrier_arrays', []], ['d3d12_tiling_untiled', [], ['dxil']], ['d3d12_target_array_rest', [], ['dxil']], ['d3d12_refused_views', []], ['d3d12_heap_out_of_memory', [], ['dxil']], ['d3d12_placed_heap_released', []], ['d3d12_dsv_unknown_format', []], ['d3d12_device_singleton', []], ['d3d12_sample_mask_depth', []], ['d3d12_coverage_blend', []], ['d3d12_vertex_buffer_slots', []], ['d3d12_geometry_limit', []], ['d3d12_sampler_table_lod', []], ['d3d12_sample_branch_merge', []], ['d3d12_clear_arguments', []], ['d3d12_markers', []], ['d3d12_completion', []], ['d3d12_completion_buffers', []], ['d3d12_indirect_allocators', []], ['d3d12_alias_enhanced', []], ['d3d12_alias_chain', []], ['d3d12_alias_open_pass', []], ['d3d12_shared_fence_value', []], ['d3d12_shared_fence_waits', []], ['d3d12_shared_fence_teardown', []], ['d3d12_sample_compare_1d', []], ['d3d12_sample_nan', []], ['d3d12_fence_event_handles', []], ['d3d12_float_atomics', [], ['dxil']], ['d3d12_viewport_index', []], ['d3d12_depthbounds_queries', []], ['d3d12_streamout_reset', []], ['d3d12_view_kinds', [], ['dxbc']], ['d3d12_raytracing_off', []], ['d3d12_pipeline_sharing', []], ['d3d12_archive_draw', []], ['d3d12_pipeline_memory', []], ['d3d12_archive_folders', [], ['dxil']], ['d3d12_archive_versions', [], ['dxil']], ['d3d12_deferred_pipelines', []], ['d3d12_sparse_tail', []], ['d3d12_device15', [], ['dxil']], ['d3d12_null_bindings', []], ['d3d12_root_passes', []], ['d3d12_wave_size_range', [], ['dxil']], ['d3d12_sm68', [], ['dxil']], ['d3d12_discard', []], ['d3d12_target_reuse', []], ['d3d12_copy_timestamps', [], ['dxil']], ['d3d12_statistics_draws', []], ['d3d12_alias_imported', []], ['d3d12_query_reruns', []], ['d3d12_query_lists', []], ['d3d12_query_memory', []], ['d3d12_device12', []], ['d3d12_streamout_alone_large', []], ['d3d12_query_cpu_resolve', []], ['d3d12_timestamp_queues', []], ['d3d12_ray_dispatch_limit', [], ['dxil']], ['d3d12_integer_sampling', [], ['dxil']], ['d3d12_writable_msaa', [], ['dxil']], ['d3d12_block_casts', []], ['d3d12_castable_formats', []], ['d3d12_alias_srgb', []], ['d3d12_render_pass_validation', []], ['d3d12_drawable_profile', ['window'], ['dxil']], ['d3d12_replay_memory', []]]
+   exe = executable(t[0], [t[0] + '.cpp'] + d3d12_test_sources.get(t[0], []), dependencies: d3d12_test_deps +
+                    (t[0] in ['d3d12_swapchain_fullscreen', 'd3d12_shared_fence', 'd3d12_shared_fence_teardown', 'd3d12_shared_texture'] ? [cpp.find_library('d3d11')] : []))
+   foreach front_end : t.get(2, ['dxil', 'dxbc'])
+-- 
+2.53.0
+
