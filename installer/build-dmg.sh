@@ -3,7 +3,7 @@
 # Signed ad hoc, not notarized: macOS asks for confirmation the first time.
 set -euo pipefail
 K="$(cd "$(dirname "$0")/.." && pwd)"; cd "$K"
-VERSION="${1:-0.4.1}"; D="$K/dist"; S="$D/stage"; A="$S/Bring to Mac.app"
+VERSION="${1:-0.4.2}"; D="$K/dist"; S="$D/stage"; A="$S/Bring to Mac.app"
 rm -rf "$S"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources/aoe4-mac"
 shasum -a 256 -c SHA256SUMS
 swiftc -O -swift-version 5 -target arm64-apple-macos26.0 -o "$A/Contents/MacOS/AoE4Mac" installer/main.swift

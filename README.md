@@ -58,7 +58,7 @@ git clone https://github.com/rescosta/bring-to-mac.git && cd bring-to-mac
 
 `./installer/build-dmg.sh` builds the DMG (needs Xcode).
 
-**Coming from v0.4.0:** replace the app and click **Update** on one game; the Mullion is shared by all. The first launch may stutter while the
+**Coming from v0.4.0 or v0.4.1:** replace the app and click **Update** on one game; the Mullion is shared by all. The first launch may stutter while the
 shaders are prepared again.
 
 **Coming from v0.3.1 or earlier:** click **Update** next to each game. Settings, saves and your `.env` files are copied. The earlier setup stays in

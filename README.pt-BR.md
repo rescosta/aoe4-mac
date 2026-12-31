@@ -59,7 +59,7 @@ git clone https://github.com/rescosta/bring-to-mac.git && cd bring-to-mac
 
 Para gerar o DMG: `./installer/build-dmg.sh` (precisa do Xcode).
 
-**Quem vem da v0.4.0:** troque o app e clique em **Atualizar** em um jogo; o Mullion é o mesmo para todos. A primeira abertura pode ter
+**Quem vem da v0.4.0 ou da v0.4.1:** troque o app e clique em **Atualizar** em um jogo; o Mullion é o mesmo para todos. A primeira abertura pode ter
 travadinhas, enquanto os shaders são preparados de novo.
 
 **Quem vem da v0.3.1 ou anterior:** clique em **Atualizar** ao lado de cada jogo. Configurações, saves e os seus arquivos `.env` são copiados. A instalação

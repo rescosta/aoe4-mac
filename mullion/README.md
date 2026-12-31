@@ -5,7 +5,7 @@
 
 | Patch | What it does |
 |---|---|
-| 0001 | the code that reads and writes sparse typed buffers is inlined, which makes all typed buffer access faster |
+| 0001 | the code that reads and writes sparse typed buffers is inlined in shaders with few of these accesses, which makes them faster |
 
 That commit already has our [#809](https://github.com/dttdrv/mullion/pull/809), which skips a resolve that repeats the one
 before, and [#830](https://github.com/dttdrv/mullion/pull/830), an option for ONE, ZERO blends to keep fast math, on for Age of Empires IV only.

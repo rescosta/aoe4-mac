@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rescosta <40706333+rescosta@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 09:40:33 -0300
+Subject: [PATCH] airconv: a sparse texel's access is inlined where a shader
+ has few
+
+the read and write of a sparse typed buffer are functions of the module. a shader that holds a call to one pays for it
+at every typed access, also where no buffer is sparse and the call never runs. inlined, a compute shader of typed
+loads and stores takes 0.119 ms of GPU time instead of 0.167.
+
+each copy is a switch of every format, and inlining all of them made a shader of 16 loads take 306 ms to compile
+instead of 57. so a function with more than four calls stays a call, as before.
+---
+ src/airconv/airconv_public.h           | 2 +-
+ src/airconv/nt/dxbc_converter_base.cpp | 8 +++++++-
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/src/airconv/airconv_public.h b/src/airconv/airconv_public.h
+index b6a89d58..f21b2fc5 100644
+--- a/src/airconv/airconv_public.h
++++ b/src/airconv/airconv_public.h
+@@ -6,7 +6,7 @@
+ #ifndef __AIRCONV_H
+ #define __AIRCONV_H
+ 
+-#define AIRCONV_VERSION 246
++#define AIRCONV_VERSION 247
+ 
+ #ifdef __cplusplus
+ #include <string>
+diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
+index cf38be99..ea57f3da 100644
+--- a/src/airconv/nt/dxbc_converter_base.cpp
++++ b/src/airconv/nt/dxbc_converter_base.cpp
+@@ -1495,6 +1495,7 @@ Converter::SparseTexel(const TextureResourceHandle &Tex, llvm::Value *Address, l
+     Access = Function::Create(
+         FunctionType::get(Stored ? ir.getVoidTy() : Texel, Params, false), GlobalValue::InternalLinkage, Name, Module
+     );
++    Access->addFnAttr(Attribute::AlwaysInline);
+     IRBuilderBase::InsertPointGuard Guard(ir);
+     auto Entry = llvm::BasicBlock::Create(ctx.llvm, "entry", Access);
+     auto Inside = llvm::BasicBlock::Create(ctx.llvm, "inside", Access);
+@@ -1574,7 +1575,12 @@ Converter::SparseTexel(const TextureResourceHandle &Tex, llvm::Value *Address, l
+   };
+   if (Stored)
+     Args.push_back(Stored);
+-  return ir.CreateCall(Access, Args);
++  auto Result = ir.CreateCall(Access, Args);
++  // a call slows typed accesses even where no buffer is sparse, but a copy in each of many multiplies the compile time
++  constexpr unsigned MostInlined = 4;
++  if (Access->hasNUsesOrMore(MostInlined + 1))
++    Access->removeFnAttr(Attribute::AlwaysInline);
++  return Result;
+ }
+ 
+ void
+-- 
+2.53.0
+
