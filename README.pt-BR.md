@@ -26,7 +26,7 @@ Primeira missão da campanha (Hastings), 3024x1890, Alta, escala 60%, de dois mi
 | | FPS médio | Pior FPS |
 |---|---|---|
 | MetalSharp 18.0 como foi lançado | 47,2 | 40,4 |
-| MetalSharp 18.0 com o nosso Mullion (esta versão) | **51,9 e 54,3** | **45,3 e 44,8** |
+| MetalSharp 18.0 com o nosso Mullion (v0.4.0) | **51,9 e 54,3** | **45,3 e 44,8** |
 
 Uma partida da primeira, depois de outra de aquecimento, e duas da segunda; a mais longa deu 51,9.
 
@@ -59,6 +59,9 @@ git clone https://github.com/rescosta/bring-to-mac.git && cd bring-to-mac
 
 Para gerar o DMG: `./installer/build-dmg.sh` (precisa do Xcode).
 
+**Quem vem da v0.4.0:** troque o app e clique em **Atualizar** em um jogo; o Mullion é o mesmo para todos. A primeira abertura pode ter
+travadinhas, enquanto os shaders são preparados de novo.
+
 **Quem vem da v0.3.1 ou anterior:** clique em **Atualizar** ao lado de cada jogo. Configurações, saves e os seus arquivos `.env` são copiados. A instalação
 antiga fica em `~/wine-patch/ms17`; apague essa pasta quando não precisar mais dela. Na primeira abertura os gráficos são
 preparados de novo, então espere travadinhas nos primeiros minutos.
@@ -71,7 +74,7 @@ Steam do Mac → Bridgeplay → MetalSharp-Wine → jogo
 |---|---|
 | [Bridgeplay](https://github.com/raymondchins/Bridgeplay) | faz a Steam do Mac aceitar jogos de Windows |
 | [MetalSharp-Wine 18.0](https://github.com/metalsharp/MetalSharp-Wine) | Wine nativo para o chip da Apple, com o FEX para o código Intel do jogo. Baixado do lançamento oficial e conferido |
-| Mullion, compilado por nós | traduz DirectX 10 a 12 para Metal, com três mudanças: veja [mullion/README.md](mullion/README.md) |
+| Mullion, compilado por nós | traduz DirectX 10 a 12 para Metal, com uma mudança: veja [mullion/README.md](mullion/README.md) |
 | `games/<número>.game` | a receita: o que cada jogo precisa antes de abrir |
 | `below-notch` | mantém a tela abaixo do recorte da câmera durante o jogo, para o clique cair no lugar certo |
 
@@ -81,8 +84,8 @@ Os arquivos e a proteção dos jogos não são alterados.
 ([#371](https://github.com/metalsharp/MetalSharp-Wine/pull/371), [#373](https://github.com/metalsharp/MetalSharp-Wine/pull/373),
 [#374](https://github.com/metalsharp/MetalSharp-Wine/pull/374), [#390](https://github.com/metalsharp/MetalSharp-Wine/pull/390),
 [#396](https://github.com/metalsharp/MetalSharp-Wine/pull/396), [#398](https://github.com/metalsharp/MetalSharp-Wine/pull/398),
-[#399](https://github.com/metalsharp/MetalSharp-Wine/pull/399)), então este projeto não carrega mais cópias. Das mudanças do
-Mullion, a [#830](https://github.com/dttdrv/mullion/pull/830) foi aceita e a [#809](https://github.com/dttdrv/mullion/pull/809) está em análise.
+[#399](https://github.com/metalsharp/MetalSharp-Wine/pull/399)), então este projeto não carrega mais cópias. Duas das nossas
+mudanças do Mullion, a [#809](https://github.com/dttdrv/mullion/pull/809) e a [#830](https://github.com/dttdrv/mullion/pull/830), estão no próprio Mullion desde 31 de dezembro de 2026.
 
 ### Onde fica cada coisa
 

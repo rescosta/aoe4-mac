@@ -8,7 +8,7 @@ Subject: [PATCH] airconv: inline the read of a sparse texel buffer
  1 file changed, 2 insertions(+)
 
 diff --git a/src/airconv/nt/dxbc_converter_base.cpp b/src/airconv/nt/dxbc_converter_base.cpp
-index 4cb5148e..2bbce781 100644
+index cf38be99..801ef56e 100644
 --- a/src/airconv/nt/dxbc_converter_base.cpp
 +++ b/src/airconv/nt/dxbc_converter_base.cpp
 @@ -1495,6 +1495,8 @@ Converter::SparseTexel(const TextureResourceHandle &Tex, llvm::Value *Address, l

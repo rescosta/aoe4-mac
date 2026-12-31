@@ -44,6 +44,9 @@ func mappedGames() -> Set<String> {
 
 func recipes() -> [Game] {
     let fm = FileManager.default, dir = project.appendingPathComponent("games"), libraries = steamLibraries(), on = mappedGames()
+    let installed = try? String(contentsOfFile: NSHomeDirectory() + "/wine-patch/ms18/app-live/MetalSharp-Wine.app/Contents/lib/mullion/bring-to-mac", encoding: .utf8)
+    let sums = (try? String(contentsOf: project.appendingPathComponent("SHA256SUMS"), encoding: .utf8)) ?? ""
+    let current = installed.map { !$0.isEmpty && sums.contains($0) } ?? false
     let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "game" }
     return files.compactMap { file in
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
@@ -54,7 +57,7 @@ func recipes() -> [Game] {
         }
         let id = file.deletingPathExtension().lastPathComponent
         let prefix = value("PREFIX").isEmpty ? "prefixes/" + id : value("PREFIX")
-        let ready = fm.fileExists(atPath: NSHomeDirectory() + "/wine-patch/ms18/" + prefix + "/drive_c/WineForge/msbridge.exe")
+        let ready = current && fm.fileExists(atPath: NSHomeDirectory() + "/wine-patch/ms18/" + prefix + "/drive_c/WineForge/msbridge.exe")
         let here = libraries.contains { fm.fileExists(atPath: $0 + "/steamapps/common/" + value("FOLDER")) }
         return Game(id: id, name: value("NAME"), played: value("STATUS") == "played", tested: t(value("TESTED_PT"), value("TESTED")),
                     state: !here ? .missing : !on.contains(id) ? .off : ready ? .on : .old)

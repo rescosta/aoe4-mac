@@ -15,6 +15,7 @@ if [ "${1:-}" != --undo ]; then
   echo "$ORIG  $SRC/aarch64-windows/d3d12core.dll" | shasum -a 256 -c - >/dev/null 2>&1 || { echo "not MetalSharp-Wine 18.0's Mullion, left as it is"; exit 1; }
   [ -f "$PACK" ] || { echo "$PACK is missing: run this from the folder of the download"; exit 1; }
   tar -xf "$PACK" -C "$DST.new"
+  grep mullion.tar.xz "$K/SHA256SUMS" > "$DST.new/bring-to-mac"   # the app compares it to know if this build is installed
   so="$DST.new/aarch64-unix/winemetal.so"; xattr -d com.apple.quarantine "$so" 2>/dev/null || true
   codesign -f -s - "$so" 2>/dev/null; codesign -v "$so"
 fi
